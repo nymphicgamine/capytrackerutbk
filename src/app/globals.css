@@ -1,0 +1,176 @@
+@import "tailwindcss";
+
+:root {
+  --bg-page: #f4ead6;
+  --bg-card: #fffdf9;
+  --bg-card-warm: #faf3e6;
+  --bg-chestnut: #3b261c;
+  --bg-chestnut-deep: #261710;
+  --bg-oak: #8c583a;
+  --ink-primary: #2a1810;
+  --ink-muted: #6e4e37;
+  --accent-amber: #d97724;
+  --accent-flame: #ff8c42;
+  --accent-gold: #ffd166;
+  --accent-moss: #4e8b57;
+  --accent-berry: #c84b31;
+  --font-pixel: "Press Start 2P", "Courier New", monospace;
+  --font-retro: "VT323", "Courier New", monospace;
+  --font-body: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  background-color: var(--bg-page);
+  background-image:
+    radial-gradient(#e4d3b5 1px, transparent 1px),
+    radial-gradient(#ecdec5 1px, var(--bg-page) 1px);
+  background-size: 24px 24px;
+  background-position: 0 0, 12px 12px;
+  color: var(--ink-primary);
+  font-family: var(--font-body);
+  min-height: 100dvh;
+  font-variant-numeric: tabular-nums;
+}
+
+.font-pixel {
+  font-family: var(--font-pixel);
+  letter-spacing: 0.03em;
+}
+
+.font-retro {
+  font-family: var(--font-retro);
+}
+
+/* Crisp warm pixel-art RPG panels */
+.pixel-box {
+  background-color: var(--bg-card);
+  border: 3px solid var(--bg-chestnut);
+  box-shadow:
+    inset 0 0 0 2px #f2e4c9,
+    0 4px 0 0 var(--bg-chestnut);
+}
+
+.pixel-box-dark {
+  background-color: var(--bg-chestnut);
+  color: #fffdf9;
+  border: 3px solid var(--bg-chestnut-deep);
+  box-shadow:
+    inset 0 0 0 2px #5c3c2c,
+    0 4px 0 0 var(--bg-chestnut-deep);
+}
+
+.pixel-btn {
+  border: 2px solid var(--bg-chestnut);
+  box-shadow:
+    inset 0 -2px 0 0 rgba(0, 0, 0, 0.2),
+    0 3px 0 0 var(--bg-chestnut);
+  transition: transform 90ms ease, box-shadow 90ms ease, filter 120ms ease;
+}
+
+.pixel-btn:hover:not(:disabled) {
+  filter: brightness(1.04);
+}
+
+.pixel-btn:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow:
+    inset 0 -1px 0 0 rgba(0, 0, 0, 0.2),
+    0 1px 0 0 var(--bg-chestnut);
+}
+
+.pixel-input {
+  background-color: #fffdf9;
+  color: #3b261c;
+  caret-color: #3b261c;
+  border: 2px solid var(--bg-oak);
+  box-shadow: inset 0 2px 0 0 rgba(59, 38, 28, 0.1);
+}
+
+.pixel-input::placeholder {
+  color: rgba(140, 88, 58, 0.6);
+  opacity: 1;
+}
+
+.pixel-input:focus {
+  outline: none;
+  border-color: var(--accent-amber);
+  box-shadow:
+    inset 0 2px 0 0 rgba(59, 38, 28, 0.06),
+    0 0 0 3px rgba(255, 140, 66, 0.28);
+}
+
+.pixel-art-svg {
+  image-rendering: pixelated;
+  shape-rendering: crispEdges;
+}
+
+/* Lightweight GPU-only CSS layer (<= 8 HTML nodes, zero SVG repaint) */
+@keyframes cssRainDrop {
+  0% {
+    transform: translate3d(8px, -16px, 0) rotate(14deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.72;
+  }
+  85% {
+    opacity: 0.65;
+  }
+  100% {
+    transform: translate3d(-12px, 84px, 0) rotate(14deg);
+    opacity: 0;
+  }
+}
+
+@keyframes cssHearthPulse {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.9;
+  }
+  50% {
+    transform: translate3d(0, -1px, 0) scale(1.06);
+    opacity: 1;
+  }
+}
+
+.css-rain-streak {
+  position: absolute;
+  width: 2px;
+  height: 14px;
+  background-color: #bfdbfe;
+  will-change: transform, opacity;
+  animation: cssRainDrop 1.45s linear infinite;
+}
+
+.css-hearth-pulse {
+  will-change: transform, opacity;
+  animation: cssHearthPulse 1.4s steps(2, end) infinite;
+}
+
+@keyframes capyWaddle {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -3px, 0);
+  }
+}
+
+.capy-waddle {
+  will-change: transform;
+  animation: capyWaddle 0.24s steps(2, end) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .css-rain-streak,
+  .css-hearth-pulse,
+  .capy-waddle {
+    animation: none;
+  }
+}

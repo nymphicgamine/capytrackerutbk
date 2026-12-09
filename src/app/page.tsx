@@ -1,0 +1,84 @@
+import { redirect } from "next/navigation";
+import { requireAuthenticatedBurrow } from "@/lib/require-burrow";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { AppShell } from "@/components/AppShell";
+import { BurrowRoom } from "@/components/BurrowRoom";
+import type {
+  ChatMessageRow,
+  QuestionSourceRow,
+  UserSubmateriProgressRow,
+} from "@/lib/types";
+
+export const dynamic = "force-dynamic";
+
+export default async function BurrowHomePage() {
+  const data = await requireAuthenticatedBurrow();
+
+  if (!data.profile.onboarding_completed) {
+    redirect("/onboarding");
+  }
+
+  let initialCabinMessages: ChatMessageRow[] = [];
+  let initialPrivateMessages: ChatMessageRow[] = [];
+  let userSources: QuestionSourceRow[] = [];
+  const submateriProgress: Record<string, UserSubmateriProgressRow> = {};
+  let chatSchemaReady = false;
+
+  try {
+    const supabase = await createSupabaseServerClient();
+    const [cabinRes, dmRes, sourcesRes, progressRes] = await Promise.all([
+      supabase
+        .from("cabin_messages")
+        .select("*")
+        .order("created_at", { ascending: false })
+        .limit(30),
+      supabase
+        .from("private_messages")
+        .select("*")
+        .or(`sender_id.eq.${data.profile.id},recipient_id.eq.${data.profile.id}`)
+        .order("created_at", { ascending: true })
+        .limit(60),
+      supabase
+        .from("question_sources")
+        .select("*")
+        .eq("user_id", data.profile.id)
+        .order("created_at", { ascending: false })
+        .limit(30),
+      supabase
+        .from("user_submateri_progress")
+        .select("*")
+        .eq("user_id", data.profile.id),
+    ]);
+
+    if (!cabinRes.error && !dmRes.error) {
+      chatSchemaReady = true;
+      initialCabinMessages = ((cabinRes.data ?? []) as ChatMessageRow[]).reverse();
+      initialPrivateMessages = (dmRes.data ?? []) as ChatMessageRow[];
+    }
+
+    if (!sourcesRes.error && sourcesRes.data) {
+      userSources = sourcesRes.data as QuestionSourceRow[];
+    }
+
+    if (!progressRes.error && progressRes.data) {
+      for (const row of progressRes.data as UserSubmateriProgressRow[]) {
+        submateriProgress[row.submateri_id] = row;
+      }
+    }
+  } catch {
+    // Graceful fallback before phase2_complete_migration.sql is applied
+  }
+
+  return (
+    <AppShell data={data}>
+      <BurrowRoom
+        data={data}
+        initialCabinMessages={initialCabinMessages}
+        initialPrivateMessages={initialPrivateMessages}
+        userSources={userSources}
+        submateriProgress={submateriProgress}
+        chatSchemaReady={chatSchemaReady}
+      />
+    </AppShell>
+  );
+}

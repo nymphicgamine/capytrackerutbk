@@ -1,0 +1,71 @@
+import { createServerClient, type CookieOptions } from "@supabase/ssr";
+import { NextResponse, type NextRequest } from "next/server";
+import { decideAuthRoute, getSupabaseEnv } from "@/lib/supabase/env";
+
+export async function middleware(request: NextRequest) {
+  const { pathname } = request.nextUrl;
+  const { url, anonKey, configured } = getSupabaseEnv();
+
+  if (!configured) {
+    const decision = decideAuthRoute(pathname, false, false);
+    if (decision.action === "redirect") {
+      const redirectUrl = request.nextUrl.clone();
+      redirectUrl.pathname = decision.pathname;
+      redirectUrl.search = "";
+      if (decision.query) {
+        for (const [k, v] of Object.entries(decision.query)) {
+          redirectUrl.searchParams.set(k, v);
+        }
+      }
+      return NextResponse.redirect(redirectUrl);
+    }
+    return NextResponse.next();
+  }
+
+  let supabaseResponse = NextResponse.next({ request });
+
+  const supabase = createServerClient(url, anonKey, {
+    cookies: {
+      getAll() {
+        return request.cookies.getAll();
+      },
+      setAll(
+        cookiesToSet: { name: string; value: string; options: CookieOptions }[]
+      ) {
+        for (const { name, value } of cookiesToSet) {
+          request.cookies.set(name, value);
+        }
+        supabaseResponse = NextResponse.next({ request });
+        for (const { name, value, options } of cookiesToSet) {
+          supabaseResponse.cookies.set(name, value, options);
+        }
+      },
+    },
+  });
+
+  const {
+    data: { user },
+    error,
+  } = await supabase.auth.getUser();
+
+  const decision = decideAuthRoute(pathname, true, Boolean(user && !error));
+  if (decision.action === "redirect") {
+    const redirectUrl = request.nextUrl.clone();
+    redirectUrl.pathname = decision.pathname;
+    redirectUrl.search = "";
+    if (decision.query) {
+      for (const [k, v] of Object.entries(decision.query)) {
+        redirectUrl.searchParams.set(k, v);
+      }
+    }
+    return NextResponse.redirect(redirectUrl);
+  }
+
+  return supabaseResponse;
+}
+
+export const config = {
+  matcher: [
+    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
+  ],
+};
