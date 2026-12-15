@@ -18,7 +18,7 @@ export function AuthFrame({
           <div className="mb-3 border-3 border-[#3b2314] bg-[#fff9eb] p-2 shadow-[0_4px_0_0_#3b2314]">
             <PixelCapybaraSprite className="h-16 w-16" />
           </div>
-          <PixelBadge tone="amber">LOCK IN AGIT, UTBK SUDAH DEKAT</PixelBadge>
+          <PixelBadge tone="amber">LOCK IN, UTBK SUDAH DEKAT</PixelBadge>
           <h1 className="mt-3 font-pixel text-lg sm:text-xl text-[#2a1810]">
             CAPYTRACKER
           </h1>
