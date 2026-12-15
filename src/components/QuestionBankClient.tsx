@@ -7,6 +7,7 @@ import { awardUserRewards } from "@/lib/progression";
 import { computeUtbkScore, SUBTEST_REGIONS, type SubtestCode } from "@/lib/utbk-data";
 import {
   deleteSourceBinaryFromIdb,
+  getSourceBinaryFromIdb,
   saveSourceBinaryToIdb,
 } from "@/lib/source-files-idb";
 import type {
@@ -33,7 +34,7 @@ function formatTimer(secs: number): string {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
-function fileToBase64(file: File): Promise<string> {
+function blobToBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
@@ -42,7 +43,7 @@ function fileToBase64(file: File): Promise<string> {
       resolve(commaIdx >= 0 ? res.slice(commaIdx + 1) : res);
     };
     reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
+    reader.readAsDataURL(blob);
   });
 }
 
@@ -79,6 +80,7 @@ export function QuestionBankClient({
   const [questions, setQuestions] = useState<GeneratedQuestionRow[]>([]);
   const [loadingQuestions, setLoadingQuestions] = useState(false);
   const [generatingMore, setGeneratingMore] = useState(false);
+  const [genError, setGenError] = useState<string | null>(null);
   const [studioTab, setStudioTab] = useState<"practice" | "cbt" | "manual">(
     "practice"
   );
@@ -121,6 +123,7 @@ export function QuestionBankClient({
 
   async function openSourceStudio(source: QuestionSourceRow) {
     setActiveSource(source);
+    setGenError(null);
     setView("studio");
     setStudioTab("practice");
     setCbtPhase("setup");
@@ -178,49 +181,83 @@ export function QuestionBankClient({
     source: QuestionSourceRow,
     fileForMultimodal?: File | null
   ): Promise<GeneratedQuestionRow[]> {
+    setGenError(null);
     let imageBase64: string | undefined;
     let imageMimeType: string | undefined;
 
-    if (
-      fileForMultimodal &&
-      (fileForMultimodal.type.startsWith("image/") ||
-        fileForMultimodal.type === "application/pdf")
-    ) {
-      imageBase64 = await fileToBase64(fileForMultimodal);
-      imageMimeType = fileForMultimodal.type;
-    }
+    // Limit inline base64 payload to ~8 MB to stay well within Next.js body limits
+    const MAX_INLINE_BYTES = 8 * 1024 * 1024;
 
-    const res = await fetch("/api/generate-questions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        title: source.title,
-        subtest: source.subtest,
-        rawText: source.raw_text,
-        imageBase64,
-        imageMimeType,
-        count: 5,
-      }),
-    });
+    try {
+      let binaryBlob: Blob | null = fileForMultimodal ?? null;
+      let binaryMime = fileForMultimodal?.type ?? "";
 
-    const json = await res.json();
-    if (!json.ok || !Array.isArray(json.questions) || json.questions.length === 0) {
-      pushToast(
-        json.error ||
-          "No AI questions returned. Add questions manually in the studio.",
-        "info"
-      );
-      return [];
-    }
+      // If regenerating from an existing PDF/Image source, pull cached binary from IndexedDB
+      if (
+        !binaryBlob &&
+        (source.source_type === "pdf" || source.source_type === "image")
+      ) {
+        const cached = await getSourceBinaryFromIdb(source.id).catch(() => null);
+        if (cached) {
+          binaryBlob = cached.blob;
+          binaryMime = cached.type;
+        }
+      }
 
-    const supabase = createSupabaseBrowserClient();
-    const rowsToInsert = json.questions.map(
-      (q: {
-        prompt: string;
-        options: [string, string, string, string, string];
-        correct_index: number;
-        explanation: string;
-      }) => ({
+      if (
+        binaryBlob &&
+        binaryBlob.size <= MAX_INLINE_BYTES &&
+        (binaryMime.startsWith("image/") || binaryMime === "application/pdf")
+      ) {
+        imageBase64 = await blobToBase64(binaryBlob);
+        imageMimeType = binaryMime;
+      }
+
+      const res = await fetch("/api/generate-questions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: source.title,
+          subtest: source.subtest,
+          rawText: source.raw_text,
+          imageBase64,
+          imageMimeType,
+          count: 5,
+        }),
+      });
+
+      const rawTextBody = await res.text();
+      let json: {
+        ok?: boolean;
+        error?: string;
+        questions?: Array<{
+          prompt: string;
+          options: [string, string, string, string, string];
+          correct_index: number;
+          explanation: string;
+        }>;
+      };
+
+      try {
+        json = JSON.parse(rawTextBody);
+      } catch {
+        const msg = `Server returned HTTP ${res.status} (${rawTextBody.slice(0, 140) || "non-JSON response"}).`;
+        setGenError(msg);
+        pushToast(msg, "error");
+        return [];
+      }
+
+      if (!res.ok || !json.ok || !Array.isArray(json.questions) || json.questions.length === 0) {
+        const msg =
+          json.error ||
+          `Failed to generate questions (HTTP ${res.status}). Check GEMINI_API_KEY in .env.local.`;
+        setGenError(msg);
+        pushToast(msg, "error");
+        return [];
+      }
+
+      const supabase = createSupabaseBrowserClient();
+      const rowsToInsert = json.questions.map((q) => ({
         source_id: source.id,
         user_id: userId,
         subtest: source.subtest,
@@ -228,42 +265,56 @@ export function QuestionBankClient({
         options: q.options,
         correct_index: q.correct_index,
         explanation: q.explanation,
-      })
-    );
+      }));
 
-    const { data: inserted, error } = await supabase
-      .from("generated_questions")
-      .insert(rowsToInsert)
-      .select(
-        "id, source_id, user_id, subtest, prompt, options, correct_index, explanation, created_at"
+      const { data: inserted, error } = await supabase
+        .from("generated_questions")
+        .insert(rowsToInsert)
+        .select(
+          "id, source_id, user_id, subtest, prompt, options, correct_index, explanation, created_at"
+        );
+
+      if (error || !inserted) {
+        const msg = `Supabase insert failed: ${error?.message ?? "Unknown error"}`;
+        setGenError(msg);
+        pushToast(msg, "error");
+        return [];
+      }
+
+      const newCount = source.question_count + inserted.length;
+      const { error: countErr } = await supabase
+        .from("question_sources")
+        .update({ question_count: newCount })
+        .eq("id", source.id)
+        .select("id")
+        .single();
+
+      if (countErr) {
+        pushToast(`Questions saved, but count update failed: ${countErr.message}`, "error");
+      }
+
+      setSources((prev) =>
+        prev.map((s) =>
+          s.id === source.id ? { ...s, question_count: newCount } : s
+        )
+      );
+      setActiveSource((prev) =>
+        prev && prev.id === source.id
+          ? { ...prev, question_count: newCount }
+          : prev
       );
 
-    if (error || !inserted) {
-      pushToast(error?.message ?? "Could not save generated questions.", "error");
+      pushToast(`Generated ${inserted.length} UTBK-SNBT 2026 questions!`, "success");
+      return inserted as GeneratedQuestionRow[];
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? `Generate error: ${err.message}`
+          : "Network or unexpected error while generating questions.";
+      setGenError(msg);
+      pushToast(msg, "error");
       return [];
     }
-
-    const newCount = source.question_count + inserted.length;
-    await supabase
-      .from("question_sources")
-      .update({ question_count: newCount })
-      .eq("id", source.id)
-      .select("id")
-      .single();
-
-    setSources((prev) =>
-      prev.map((s) =>
-        s.id === source.id ? { ...s, question_count: newCount } : s
-      )
-    );
-    setActiveSource((prev) =>
-      prev && prev.id === source.id
-        ? { ...prev, question_count: newCount }
-        : prev
-    );
-
-    pushToast(`Generated ${inserted.length} UTBK questions from your source!`, "success");
-    return inserted as GeneratedQuestionRow[];
   }
 
   async function handleCreateSource(e: React.FormEvent) {
@@ -829,17 +880,38 @@ export function QuestionBankClient({
                     const added = await runAiGenerationForSource(activeSource);
                     if (added.length > 0) {
                       setQuestions((prev) => [...prev, ...added]);
+                      if (studioTab === "manual") {
+                        setStudioTab("practice");
+                      }
+                      router.refresh();
                     }
                   } finally {
                     setGeneratingMore(false);
                   }
                 }}
               >
-                GENERATE MORE QUESTIONS
+                {generatingMore ? "GENERATING..." : "GENERATE MORE QUESTIONS"}
               </PixelButton>
             </div>
           }
         >
+          {genError && (
+            <div className="mb-4 flex items-start justify-between gap-3 border-2 border-[#a33327] bg-[#fdecea] p-3 text-xs text-[#7a1e16]">
+              <div>
+                <p className="font-pixel text-[8px] text-[#a33327]">
+                  AI GENERATION ERROR
+                </p>
+                <p className="mt-1 font-semibold">{genError}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setGenError(null)}
+                className="shrink-0 font-pixel text-[8px] text-[#7a1e16] cursor-pointer"
+              >
+                X
+              </button>
+            </div>
+          )}
           {/* Studio Mode Tabs */}
           <div className="mb-4 flex flex-wrap gap-2 border-b-2 border-[#eadcc2] pb-3">
             <PixelButton
@@ -1015,7 +1087,7 @@ export function QuestionBankClient({
                     </div>
                   </div>
 
-                  <p className="text-sm sm:text-base font-semibold leading-relaxed text-[#2a1810]">
+                  <p className="reading-passage text-sm sm:text-base font-semibold leading-relaxed text-[#2a1810]">
                     {q.prompt}
                   </p>
 
@@ -1076,7 +1148,7 @@ export function QuestionBankClient({
                       <p className="font-pixel text-[10px] text-[#4e8b57]">
                         EXPLANATION (KEY: {OPTION_LETTERS[q.correct_index]})
                       </p>
-                      <p className="mt-2 leading-relaxed text-[#2a1810]">
+                      <p className="reading-passage mt-2 leading-relaxed text-[#2a1810]">
                         {q.explanation}
                       </p>
                     </div>
@@ -1123,7 +1195,7 @@ export function QuestionBankClient({
                   </span>
                 </div>
 
-                <p className="text-sm sm:text-base font-semibold text-[#2a1810]">
+                <p className="reading-passage text-sm sm:text-base font-semibold leading-relaxed text-[#2a1810]">
                   {questions[cbtIdx].prompt}
                 </p>
 

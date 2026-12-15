@@ -479,7 +479,7 @@ export function BurrowChatPanel({
                         <Link
                           href={
                             msg.attachment.kind === "submateri"
-                              ? "/bank-materi"
+                              ? "/materials"
                               : "/question-bank"
                           }
                           className="pixel-btn inline-flex items-center gap-1 bg-[#faf3e6] px-2 py-1 font-pixel text-[7px] text-[#3b261c]"

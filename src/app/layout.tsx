@@ -3,9 +3,9 @@ import "./globals.css";
 import { ToastProvider } from "@/components/ui/PixelUI";
 
 export const metadata: Metadata = {
-  title: "CAPYTRACKER — Cozy UTBK/SNBT Study Burrow",
+  title: "CAPYTRACKER — Ruang Belajar UTBK-SNBT 2026",
   description:
-    "Gamified UTBK/SNBT learning ecosystem with a cozy pixel-art RPG journal aesthetic.",
+    "Ekosistem belajar UTBK-SNBT 2026 bergaya RPG pixel-art yang hangat dan terstruktur.",
 };
 
 export default function RootLayout({
@@ -14,7 +14,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
+    <html lang="id" suppressHydrationWarning>
       <head>
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link
@@ -33,3 +33,4 @@ export default function RootLayout({
     </html>
   );
 }
+

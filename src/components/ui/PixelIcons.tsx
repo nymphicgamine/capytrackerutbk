@@ -30,7 +30,11 @@ export type PixelIconName =
   | "paperclip"
   | "trash"
   | "plus"
-  | "upload";
+  | "upload"
+  | "pin"
+  | "star"
+  | "download"
+  | "info";
 
 export const PixelIcon = React.memo(function PixelIcon({
   name,
@@ -412,6 +416,48 @@ function renderIconPixels(name: PixelIconName): React.ReactNode {
           <rect x="3" y="6" width="2" height="2" fill="#ff8c42" />
           <rect x="11" y="6" width="2" height="2" fill="#ff8c42" />
           <rect x="2" y="12" width="12" height="2" fill="#3b261c" />
+        </>
+      );
+
+    case "pin":
+      return (
+        <>
+          <rect x="5" y="2" width="6" height="2" fill="#c84b31" />
+          <rect x="6" y="4" width="4" height="3" fill="#e06d53" />
+          <rect x="4" y="7" width="8" height="2" fill="#c84b31" />
+          <rect x="7" y="9" width="2" height="5" fill="#5c4033" />
+        </>
+      );
+
+    case "star":
+      return (
+        <>
+          <rect x="7" y="1" width="2" height="3" fill="#e9a825" />
+          <rect x="2" y="5" width="12" height="2" fill="#ffd166" />
+          <rect x="4" y="7" width="8" height="3" fill="#e9a825" />
+          <rect x="3" y="10" width="3" height="3" fill="#d97724" />
+          <rect x="10" y="10" width="3" height="3" fill="#d97724" />
+        </>
+      );
+
+    case "download":
+      return (
+        <>
+          <rect x="7" y="2" width="2" height="7" fill="#4a7c59" />
+          <rect x="5" y="7" width="6" height="2" fill="#4a7c59" />
+          <rect x="3" y="5" width="2" height="2" fill="#639c73" />
+          <rect x="11" y="5" width="2" height="2" fill="#639c73" />
+          <rect x="2" y="12" width="12" height="2" fill="#3b261c" />
+        </>
+      );
+
+    case "info":
+      return (
+        <>
+          <rect x="4" y="2" width="8" height="12" fill="#e9a825" />
+          <rect x="3" y="3" width="10" height="10" fill="#ffd166" />
+          <rect x="7" y="4" width="2" height="2" fill="#3b261c" />
+          <rect x="7" y="7" width="2" height="5" fill="#3b261c" />
         </>
       );
   }

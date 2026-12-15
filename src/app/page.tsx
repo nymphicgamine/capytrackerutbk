@@ -8,6 +8,7 @@ import type {
   QuestionSourceRow,
   UserSubmateriProgressRow,
 } from "@/lib/types";
+import { countHabitCompletions, getTodayIsoLocal, type DailyHabitLogRow } from "@/lib/phase3-data";
 
 export const dynamic = "force-dynamic";
 
@@ -23,10 +24,13 @@ export default async function BurrowHomePage() {
   let userSources: QuestionSourceRow[] = [];
   const submateriProgress: Record<string, UserSubmateriProgressRow> = {};
   let chatSchemaReady = false;
+  let todayHabitsDone = 0;
+  let todayStudyMinutes = 0;
 
   try {
     const supabase = await createSupabaseServerClient();
-    const [cabinRes, dmRes, sourcesRes, progressRes] = await Promise.all([
+    const todayIso = getTodayIsoLocal();
+    const [cabinRes, dmRes, sourcesRes, progressRes, habitRes] = await Promise.all([
       supabase
         .from("cabin_messages")
         .select("*")
@@ -48,6 +52,12 @@ export default async function BurrowHomePage() {
         .from("user_submateri_progress")
         .select("*")
         .eq("user_id", data.profile.id),
+      supabase
+        .from("daily_habit_logs")
+        .select("obat_fokus_done, english_breakfast_done, balon_helium_done, anak_tangga_done, study_minutes")
+        .eq("user_id", data.profile.id)
+        .eq("log_date", todayIso)
+        .maybeSingle<DailyHabitLogRow>(),
     ]);
 
     if (!cabinRes.error && !dmRes.error) {
@@ -65,6 +75,11 @@ export default async function BurrowHomePage() {
         submateriProgress[row.submateri_id] = row;
       }
     }
+
+    if (!habitRes.error && habitRes.data) {
+      todayHabitsDone = countHabitCompletions(habitRes.data);
+      todayStudyMinutes = habitRes.data.study_minutes ?? 0;
+    }
   } catch {
     // Graceful fallback before phase2_complete_migration.sql is applied
   }
@@ -78,6 +93,8 @@ export default async function BurrowHomePage() {
         userSources={userSources}
         submateriProgress={submateriProgress}
         chatSchemaReady={chatSchemaReady}
+        todayHabitsDone={todayHabitsDone}
+        todayStudyMinutes={todayStudyMinutes}
       />
     </AppShell>
   );

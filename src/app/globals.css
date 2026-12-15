@@ -1,22 +1,58 @@
 @import "tailwindcss";
 
 :root {
-  --bg-page: #f4ead6;
+  --bg-page: #fbf6ec;
+  --bg-dot-1: #e4d3b5;
+  --bg-dot-2: #efe2c9;
   --bg-card: #fffdf9;
   --bg-card-warm: #faf3e6;
-  --bg-chestnut: #3b261c;
-  --bg-chestnut-deep: #261710;
+  --bg-chestnut: #3b2314;
+  --bg-chestnut-deep: #2d1b10;
   --bg-oak: #8c583a;
-  --ink-primary: #2a1810;
+  --ink-primary: #2d1b10;
   --ink-muted: #6e4e37;
   --accent-amber: #d97724;
   --accent-flame: #ff8c42;
-  --accent-gold: #ffd166;
-  --accent-moss: #4e8b57;
+  --accent-gold: #e9a825;
+  --accent-moss: #3a7d44;
   --accent-berry: #c84b31;
+  --card-inset: #f2e4c9;
   --font-pixel: "Press Start 2P", "Courier New", monospace;
   --font-retro: "VT323", "Courier New", monospace;
   --font-body: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+}
+
+html[data-wallpaper="moss"] {
+  --bg-page: #eef5ee;
+  --bg-dot-1: #cce0cd;
+  --bg-dot-2: #dfecdf;
+}
+
+html[data-wallpaper="langit"] {
+  --bg-page: #eef4fa;
+  --bg-dot-1: #cbdcee;
+  --bg-dot-2: #e1ecf7;
+}
+
+html[data-wallpaper="lavender"] {
+  --bg-page: #f4f0fa;
+  --bg-dot-1: #dbd1ec;
+  --bg-dot-2: #ebe4f5;
+}
+
+html[data-theme="dark"],
+html[data-wallpaper="malam"] {
+  --bg-page: #1b1512;
+  --bg-dot-1: #2f241d;
+  --bg-dot-2: #241b16;
+  --bg-card: #271d17;
+  --bg-card-warm: #211813;
+  --bg-chestnut: #5c3a24;
+  --bg-chestnut-deep: #140c08;
+  --bg-oak: #a66c49;
+  --ink-primary: #fbf6ec;
+  --ink-muted: #d9c2a3;
+  --card-inset: #36271e;
 }
 
 * {
@@ -26,14 +62,26 @@
 body {
   background-color: var(--bg-page);
   background-image:
-    radial-gradient(#e4d3b5 1px, transparent 1px),
-    radial-gradient(#ecdec5 1px, var(--bg-page) 1px);
-  background-size: 24px 24px;
-  background-position: 0 0, 12px 12px;
+    radial-gradient(var(--bg-dot-1) 1.25px, transparent 1.25px),
+    radial-gradient(var(--bg-dot-2) 1.25px, var(--bg-page) 1.25px);
+  background-size: 22px 22px;
+  background-position: 0 0, 11px 11px;
   color: var(--ink-primary);
   font-family: var(--font-body);
   min-height: 100dvh;
   font-variant-numeric: tabular-nums;
+  transition: background-color 200ms ease, color 180ms ease;
+}
+
+html[data-wallpaper="moss"] body,
+html[data-wallpaper="langit"] body,
+html[data-wallpaper="lavender"] body,
+html[data-wallpaper="malam"] body {
+  background-image:
+    linear-gradient(to right, var(--bg-dot-1) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--bg-dot-1) 1px, transparent 1px);
+  background-size: 24px 24px;
+  background-position: 0 0;
 }
 
 .font-pixel {
@@ -48,64 +96,104 @@ body {
 /* Crisp warm pixel-art RPG panels */
 .pixel-box {
   background-color: var(--bg-card);
-  border: 3px solid var(--bg-chestnut);
-  box-shadow:
-    inset 0 0 0 2px #f2e4c9,
-    0 4px 0 0 var(--bg-chestnut);
+  color: var(--ink-primary);
+  border: 2px solid #3b2314;
+  box-shadow: 0 4px 0 #3b2314;
+}
+
+html[data-theme="dark"] .pixel-box {
+  border-color: #7a4e32;
+  box-shadow: 0 4px 0 #120a06;
+}
+
+/* Dark-mode readability overrides for warm cream utility containers */
+html[data-theme="dark"] .rpg-surface {
+  background-color: #281911;
+  color: #fbf6ec;
+  border-color: #7a4e32;
+}
+
+html[data-theme="dark"] .rpg-subcard {
+  background-color: #21140d;
+  color: #fbf6ec;
+  border-color: #6b442b;
 }
 
 .pixel-box-dark {
-  background-color: var(--bg-chestnut);
+  background-color: #2d1b10;
   color: #fffdf9;
-  border: 3px solid var(--bg-chestnut-deep);
-  box-shadow:
-    inset 0 0 0 2px #5c3c2c,
-    0 4px 0 0 var(--bg-chestnut-deep);
+  border: 2px solid #3b2314;
+  box-shadow: 0 4px 0 #1a0f09;
 }
 
 .pixel-btn {
-  border: 2px solid var(--bg-chestnut);
+  border: 2px solid #3b2314;
   box-shadow:
-    inset 0 -2px 0 0 rgba(0, 0, 0, 0.2),
-    0 3px 0 0 var(--bg-chestnut);
-  transition: transform 90ms ease, box-shadow 90ms ease, filter 120ms ease;
+    inset 0 -2px 0 0 rgba(0, 0, 0, 0.18),
+    0 3px 0 0 #3b2314;
+  transition: transform 90ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 90ms cubic-bezier(0.22, 1, 0.36, 1), filter 120ms ease;
 }
 
 .pixel-btn:hover:not(:disabled) {
-  filter: brightness(1.04);
+  filter: brightness(1.05);
 }
 
 .pixel-btn:active:not(:disabled) {
   transform: translateY(2px);
   box-shadow:
-    inset 0 -1px 0 0 rgba(0, 0, 0, 0.2),
-    0 1px 0 0 var(--bg-chestnut);
+    inset 0 -1px 0 0 rgba(0, 0, 0, 0.18),
+    0 1px 0 0 #3b2314;
 }
 
 .pixel-input {
-  background-color: #fffdf9;
-  color: #3b261c;
-  caret-color: #3b261c;
-  border: 2px solid var(--bg-oak);
-  box-shadow: inset 0 2px 0 0 rgba(59, 38, 28, 0.1);
+  background-color: var(--bg-card);
+  color: var(--ink-primary);
+  caret-color: var(--ink-primary);
+  border: 2px solid #3b2314;
+  box-shadow: inset 0 2px 0 0 rgba(59, 35, 20, 0.08);
+}
+
+html[data-theme="dark"] .pixel-input {
+  background-color: #1f130d;
+  color: #fbf6ec;
+  border-color: #8c583a;
 }
 
 .pixel-input::placeholder {
-  color: rgba(140, 88, 58, 0.6);
+  color: rgba(140, 88, 58, 0.7);
   opacity: 1;
+}
+
+html[data-theme="dark"] .pixel-input::placeholder {
+  color: rgba(217, 194, 163, 0.55);
 }
 
 .pixel-input:focus {
   outline: none;
   border-color: var(--accent-amber);
   box-shadow:
-    inset 0 2px 0 0 rgba(59, 38, 28, 0.06),
-    0 0 0 3px rgba(255, 140, 66, 0.28);
+    inset 0 2px 0 0 rgba(59, 35, 20, 0.06),
+    0 0 0 3px rgba(217, 119, 36, 0.28);
 }
 
 .pixel-art-svg {
   image-rendering: pixelated;
   shape-rendering: crispEdges;
+}
+
+@keyframes rpgCardEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.rpg-appear {
+  animation: rpgCardEnter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 /* Lightweight GPU-only CSS layer (<= 8 HTML nodes, zero SVG repaint) */
@@ -170,7 +258,30 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .css-rain-streak,
   .css-hearth-pulse,
-  .capy-waddle {
+  .capy-waddle,
+  .rpg-appear {
     animation: none;
   }
+}
+
+/* Sensory & Reading Comfort Controls */
+html[data-reading-comfort="true"] .reading-passage,
+html[data-reading-comfort="true"] blockquote {
+  line-height: 2 !important;
+  letter-spacing: 0.02em;
+}
+
+html[data-focus-mode="true"] .focus-hide {
+  display: none !important;
+}
+
+html[data-reduced-motion="true"] .css-rain-streak,
+html[data-reduced-motion="true"] .css-hearth-pulse,
+html[data-reduced-motion="true"] .capy-waddle,
+html[data-reduced-motion="true"] .rpg-appear,
+html[data-reduced-motion="true"] .animate-bounce,
+html[data-reduced-motion="true"] .animate-pulse,
+html[data-reduced-motion="true"] .animate-spin {
+  animation: none !important;
+  transition: none !important;
 }

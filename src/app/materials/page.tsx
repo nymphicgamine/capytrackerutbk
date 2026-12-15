@@ -1,0 +1,46 @@
+import { requireAuthenticatedBurrow } from "@/lib/require-burrow";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { AppShell } from "@/components/AppShell";
+import { BankMateriClient } from "@/components/BankMateriClient";
+import type { SharedMaterialRow } from "@/lib/types";
+
+export const dynamic = "force-dynamic";
+
+export default async function MaterialsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ section?: string; review?: string; tab?: string }>;
+}) {
+  const params = await searchParams;
+  const data = await requireAuthenticatedBurrow();
+  const supabase = await createSupabaseServerClient();
+
+  const { data: sharedData, error: sharedError } = await supabase
+    .from("shared_materials")
+    .select(
+      "id, sender_id, recipient_id, sender_name, subtest, title, summary, youtube_url, sender_note, is_read, created_at"
+    )
+    .eq("recipient_id", data.profile.id)
+    .order("created_at", { ascending: false });
+
+  const sharedRows: SharedMaterialRow[] =
+    !sharedError && sharedData ? (sharedData as SharedMaterialRow[]) : [];
+
+  const senderDisplayName =
+    data.profile.preferred_study_name?.trim() || data.profile.display_name;
+
+  return (
+    <AppShell data={data}>
+      <BankMateriClient
+        userId={data.profile.id}
+        profileTargetDate={data.profile.target_date}
+        senderDisplayName={senderDisplayName}
+        friends={data.friends}
+        initialSharedMaterials={sharedRows}
+        initialSection={params.section}
+        initialReviewOnly={params.review === "1"}
+        initialTab={params.tab === "shared" ? "shared" : "curriculum"}
+      />
+    </AppShell>
+  );
+}

@@ -22,7 +22,12 @@ import {
   DEFAULT_PLANNER_CONFIG,
   fallbackAdjustSchedule,
   generateSevenDayPlan,
+  groupSessionsIntoSevenDays,
+  makeDayLight15m,
   previewNaturalLanguageFeedback,
+  pullExtraTopicToDay,
+  shiftDayToRecharge,
+  skipSessionAndPullNext,
 } from "../src/lib/planner.ts";
 import {
   NAV_DESTINATIONS,
@@ -65,7 +70,7 @@ assert.equal(NAV_DESTINATIONS.length, 10);
 const expectedRoutes = [
   "/",
   "/study-map",
-  "/bank-materi",
+  "/materials",
   "/question-bank",
   "/study-planner",
   "/analitik",
@@ -143,6 +148,16 @@ for (const file of walkFiles(path.join(ROOT, "src"))) {
     /\bwindow\.(confirm|alert)\s*\(/.test(content),
     false,
     `Native window.confirm/alert detected in ${file}`
+  );
+  assert.equal(
+    /neurodivergent/i.test(content),
+    false,
+    `Prohibited UI term detected in ${file}`
+  );
+  assert.equal(
+    /grid-cols-4\b/.test(content),
+    false,
+    `Cramped grid-cols-4 detected in ${file}`
   );
 }
 
@@ -236,7 +251,7 @@ for (const reg of SUBTEST_REGIONS) {
 
 for (const activeHref of [
   "/study-map",
-  "/bank-materi",
+  "/materials",
   "/question-bank",
   "/study-planner",
   "/analitik",
@@ -317,6 +332,31 @@ const nightShift = fallbackAdjustSchedule(
 assert.equal(nightShift.nextConfig.startTime, "20:00");
 assert.equal(nightShift.nextConfig.restDay, "Rabu");
 
+// 15c. Verify shiftDayToRecharge shifts uncompleted sessions to next available day(s)
+const mondayDate = new Date("2026-12-07T08:00:00");
+const weekBuckets = groupSessionsIntoSevenDays(withDone, mondayDate).slice(0, 7);
+const mondayIso = weekBuckets[0].dateIso;
+const mondayUncompletedCount = withDone.filter(
+  (s) => s.dateIso === mondayIso && !s.completed
+).length;
+const rechargeRes = shiftDayToRecharge(
+  withDone,
+  mondayIso,
+  weekBuckets,
+  DEFAULT_PLANNER_CONFIG,
+  []
+);
+assert.equal(rechargeRes.shiftedCount, mondayUncompletedCount);
+assert.ok(rechargeRes.nextRechargeDates.includes(mondayIso));
+assert.equal(
+  rechargeRes.nextSessions.filter((s) => s.dateIso === mondayIso && !s.completed).length,
+  0
+);
+assert.ok(
+  rechargeRes.nextSessions.some((s) => s.id === withDone[0].id && s.completed),
+  "Completed session on recharge day must stay"
+);
+
 // 16. Verify phase2_complete_migration.sql enforces RLS, (select auth.uid()), GRANTs, and schema reload
 const phase2CompleteSql = fs.readFileSync(
   path.join(ROOT, "supabase", "phase2_complete_migration.sql"),
@@ -383,7 +423,7 @@ const afterLeave = filterOnlineAcceptedFriends(
 assert.equal(afterLeave.length, 0);
 
 // 6. Verify route-protection logic redirects unauthenticated users and handles auth pages
-for (const protectedPath of ["/", "/settings", "/onboarding", "/study-map", "/bank-materi"]) {
+for (const protectedPath of ["/", "/settings", "/onboarding", "/study-map", "/materials", "/bank-materi"]) {
   const unconfigured = decideAuthRoute(protectedPath, false, false);
   assert.equal(unconfigured.action, "redirect");
   const unauthed = decideAuthRoute(protectedPath, true, false);
@@ -406,4 +446,141 @@ for (const authPage of ["/login", "/signup", "/forgot-password"]) {
 // Authenticated password-recovery user must remain allowed on /reset-password
 assert.equal(decideAuthRoute("/reset-password", true, true).action, "allow");
 
-console.log("PASS: All Phase 1 self-checks succeeded.");
+import {
+  UTBK_2026_META,
+  UTBK_2026_SUBMATERI,
+  UTBK_CLUSTERS,
+  UTBK_SECTIONS,
+  UTBK_SUBTESTS,
+} from "../src/data/utbk2026Data.ts";
+
+// 17. Verify UTBK-SNBT 2026 complete curriculum seed invariants
+assert.equal(UTBK_2026_META.totalQuestions, 160);
+assert.equal(UTBK_2026_META.totalMinutes, 195);
+assert.equal(UTBK_SUBTESTS.length, 7);
+const tpsSubs = UTBK_SUBTESTS.filter((s) => s.cluster === "TPS");
+const lbmSubs = UTBK_SUBTESTS.filter((s) => s.cluster === "LBM");
+assert.equal(tpsSubs.length, 4);
+assert.equal(lbmSubs.length, 3);
+assert.equal(
+  tpsSubs.reduce((acc, s) => acc + s.questionCount, 0),
+  UTBK_CLUSTERS.TPS.totalQuestions
+);
+assert.equal(
+  tpsSubs.reduce((acc, s) => acc + s.durationMinutes, 0),
+  UTBK_CLUSTERS.TPS.totalMinutes
+);
+assert.equal(
+  lbmSubs.reduce((acc, s) => acc + s.questionCount, 0),
+  UTBK_CLUSTERS.LBM.totalQuestions
+);
+assert.equal(
+  lbmSubs.reduce((acc, s) => acc + s.durationMinutes, 0),
+  UTBK_CLUSTERS.LBM.totalMinutes
+);
+assert.equal(UTBK_SECTIONS.length, 8);
+const uniqueSubIds = new Set(UTBK_2026_SUBMATERI.map((i) => i.id));
+assert.equal(uniqueSubIds.size, UTBK_2026_SUBMATERI.length);
+const defaultDoneItems = UTBK_2026_SUBMATERI.filter(
+  (i) => i.defaultStatus === "Selesai"
+);
+assert.equal(defaultDoneItems.length, 4);
+assert.ok(
+  defaultDoneItems.every(
+    (i) => i.topicGroup === "Sistem Bilangan & Aritmetika Dasar"
+  )
+);
+
+import {
+  BLIND_BOX_TIERS,
+  ENGLISH_BREAKFAST_SNIPPETS,
+  FEYNMAN_SUBTESTS,
+  KBBI_BAKU_PAIRS,
+  getPlantStage,
+  rollBlindBox,
+} from "../src/lib/phase3-data.ts";
+
+// 18. Verify Phase 3 Blind Box 50% duplicate refund, Growth Garden stages, RLS migration & Gemini model
+assert.equal(BLIND_BOX_TIERS.length, 3);
+assert.deepEqual(
+  BLIND_BOX_TIERS.map((t) => t.cost),
+  [50, 120, 250]
+);
+const firstRoll = rollBlindBox(BLIND_BOX_TIERS[2], [], () => 0.01);
+assert.equal(firstRoll.isDuplicate, false);
+assert.equal(firstRoll.refundCoins, 0);
+const dupRoll = rollBlindBox(BLIND_BOX_TIERS[2], [firstRoll.item.id], () => 0.01);
+assert.equal(dupRoll.isDuplicate, true);
+assert.equal(dupRoll.refundCoins, 125);
+
+assert.equal(getPlantStage(0), "benih");
+assert.equal(getPlantStage(2), "tunas");
+assert.equal(getPlantStage(4), "mekar");
+assert.equal(FEYNMAN_SUBTESTS.length, 7);
+assert.ok(KBBI_BAKU_PAIRS.length >= 15, "Need at least 15 KBBI Baku pairs");
+assert.ok(
+  ENGLISH_BREAKFAST_SNIPPETS.every((s) => Boolean(s.translation && s.translation.length > 10)),
+  "All LBE snippets need Indonesian translation"
+);
+
+// 19. Verify new planner quick actions & casual Indonesian intents
+const skipRes = skipSessionAndPullNext(withDone, mondayIso, weekBuckets, DEFAULT_PLANNER_CONFIG, {});
+assert.ok(skipRes.pulledTitle.length > 0);
+const light15Res = makeDayLight15m(withDone, mondayIso, weekBuckets, DEFAULT_PLANNER_CONFIG);
+assert.equal(
+  light15Res.nextSessions.filter((s) => s.dateIso === mondayIso && !s.completed).length <= 1,
+  true
+);
+const boostRes = pullExtraTopicToDay(withDone, mondayIso, weekBuckets, DEFAULT_PLANNER_CONFIG, {});
+assert.ok(boostRes.pulledTitle.length > 0);
+const lusaRes = fallbackAdjustSchedule(
+  "besok ada acara keluarga geser ke lusa ya",
+  DEFAULT_PLANNER_CONFIG,
+  withDone,
+  {},
+  baseDay
+);
+assert.ok(lusaRes.nextSessions.some((s) => s.dateIso === "2026-12-09"));
+const lbeFocusRes = fallbackAdjustSchedule(
+  "hari ini pengen fokus LBE sama bacaan aja",
+  DEFAULT_PLANNER_CONFIG,
+  withDone,
+  {},
+  baseDay
+);
+assert.ok(lbeFocusRes.summary.includes("LBE"));
+
+for (const href of ["/habits", "/feynman-tutor", "/capybara-shop"]) {
+  const nav = NAV_DESTINATIONS.find((d) => d.href === href);
+  assert.equal(nav?.badge, "READY", `Expected READY badge for ${href}`);
+}
+
+const phase3Sql = fs.readFileSync(
+  path.join(ROOT, "supabase", "phase3_migration.sql"),
+  "utf8"
+);
+for (const table of ["daily_habit_logs", "user_vocabulary", "feynman_sessions"]) {
+  assert.match(
+    phase3Sql,
+    new RegExp(`alter table public\\.${table} enable row level security;`, "i"),
+    `Missing RLS on ${table}`
+  );
+  assert.match(
+    phase3Sql,
+    new RegExp(`grant .* on table public\\.${table} to authenticated;`, "i"),
+    `Missing GRANT on ${table}`
+  );
+}
+assert.match(phase3Sql, /notify pgrst, 'reload schema';/i);
+
+for (const apiFile of [
+  path.join(ROOT, "src", "app", "api", "feynman", "route.ts"),
+  path.join(ROOT, "src", "app", "api", "generate-questions", "route.ts"),
+  path.join(ROOT, "src", "app", "api", "adjust-schedule", "route.ts"),
+]) {
+  const src = fs.readFileSync(apiFile, "utf8");
+  assert.match(src, /gemini-3\.8-flash/, `Missing gemini-3.8-flash in ${apiFile}`);
+  assert.equal(/gemini-2\.0-flash|gemini-1\.5-flash/.test(src), false, `Deprecated Gemini model in ${apiFile}`);
+}
+
+console.log("PASS: All Phase 1-3 & UTBK 2026 self-checks succeeded.");

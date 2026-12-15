@@ -1,25 +1,42 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
-import Link from "next/link";
+import React, { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import {
+  AlertCircle,
+  BookOpen,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Clock,
+  ExternalLink,
+  Filter,
+  Gift,
+  Inbox,
+  PlayCircle,
+  RefreshCw,
+  Search,
+  Sparkles,
+  Star,
+} from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { awardUserRewards } from "@/lib/progression";
 import {
-  ALL_SUBMATERI,
-  CURRICULUM_PLAYLISTS,
-  UNDERSTANDING_META,
-  UNDERSTANDING_ORDER,
-  type PlaylistId,
+  UTBK_2026_SUBMATERI,
+  UTBK_SECTIONS,
+  UTBK_SUBTESTS,
+  type ClusterCode,
+  type PriorityLevel,
+  type SectionCode,
+  type StudyStatus,
   type SubmateriItem,
-} from "@/lib/curriculum-153";
-import type {
-  AcceptedFriend,
-  SharedMaterialRow,
-  UnderstandingLevel,
-  UserSubmateriProgressRow,
-} from "@/lib/types";
-import { PixelIcon } from "./ui/PixelIcons";
+  type SubtestCode,
+} from "@/data/utbk2026Data";
+import {
+  computeProgressPct,
+  useUtbkTrackerStore,
+} from "@/lib/useUtbkTrackerStore";
+import type { AcceptedFriend, SharedMaterialRow } from "@/lib/types";
 import {
   PixelBadge,
   PixelButton,
@@ -29,72 +46,141 @@ import {
   useToast,
 } from "./ui/PixelUI";
 
-function addDaysIso(days: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() + days);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-
 export function BankMateriClient({
   userId,
-  senderDisplayName,
-  friends,
-  initialProgress,
-  initialSharedMaterials,
-  schemaReady,
-  initialPlaylist,
-  initialTab,
+  profileTargetDate = null,
+  senderDisplayName = "Teman Belajar",
+  friends = [],
+  initialSharedMaterials = [],
+  initialSection,
+  initialReviewOnly = false,
+  initialTab = "curriculum",
 }: {
   userId: string;
-  senderDisplayName: string;
-  friends: AcceptedFriend[];
-  initialProgress: UserSubmateriProgressRow[];
-  initialSharedMaterials: SharedMaterialRow[];
-  schemaReady: boolean;
-  initialPlaylist?: string;
+  profileTargetDate?: string | null;
+  senderDisplayName?: string;
+  friends?: AcceptedFriend[];
+  initialSharedMaterials?: SharedMaterialRow[];
+  initialSection?: string;
+  initialReviewOnly?: boolean;
   initialTab?: "curriculum" | "shared";
 }) {
   const router = useRouter();
   const { pushToast } = useToast();
 
-  const [activeTab, setActiveTab] = useState<"curriculum" | "shared">(
+  const { state, analytics, updateSubmateri, markReviewedToday } =
+    useUtbkTrackerStore(userId, profileTargetDate);
+
+  const [activeView, setActiveView] = useState<"curriculum" | "shared">(
     initialTab === "shared" ? "shared" : "curriculum"
   );
-  const [selectedPlaylist, setSelectedPlaylist] = useState<PlaylistId>(
-    CURRICULUM_PLAYLISTS.some((p) => p.id === initialPlaylist)
-      ? (initialPlaylist as PlaylistId)
-      : "matematika-dasar"
-  );
-  const [statusFilter, setStatusFilter] = useState<UnderstandingLevel | "ALL">(
+
+  // Filters: Cluster (Top Tabs: Semua A-H | TPS | LBM), Priority, Status, Subtest, < 3 stars, Search
+  const [clusterTab, setClusterTab] = useState<"ALL" | ClusterCode>("ALL");
+  const [priorityFilter, setPriorityFilter] = useState<"ALL" | PriorityLevel>(
     "ALL"
   );
+  const [statusFilter, setStatusFilter] = useState<"ALL" | StudyStatus>("ALL");
+  const [subtestFilter, setSubtestFilter] = useState<"ALL" | SubtestCode>("ALL");
+  const [lowStarOnly, setLowStarOnly] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  const [collapsedChapters, setCollapsedChapters] = useState<
-    Record<string, boolean>
-  >({});
+  const [showReviewPanel, setShowReviewPanel] = useState(
+    Boolean(initialReviewOnly)
+  );
 
-  const [progressRows, setProgressRows] =
-    useState<UserSubmateriProgressRow[]>(initialProgress);
+  // Accordion state per Bagian A-H (open requested section or Bagian A & B by default)
+  const [openSections, setOpenSections] = useState<Record<SectionCode, boolean>>(
+    () => {
+      const validSec = UTBK_SECTIONS.some((s) => s.code === initialSection)
+        ? (initialSection as SectionCode)
+        : null;
+      return {
+        A: validSec ? validSec === "A" : true,
+        B: validSec ? validSec === "B" : false,
+        C: validSec === "C",
+        D: validSec === "D",
+        E: validSec === "E",
+        F: validSec === "F",
+        G: validSec === "G",
+        H: validSec === "H",
+      };
+    }
+  );
+
+  const [expandedNotes, setExpandedNotes] = useState<Record<string, boolean>>(
+    {}
+  );
+  const [microStepsById, setMicroStepsById] = useState<Record<string, string[]>>({});
+  const [loadingMicroId, setLoadingMicroId] = useState<string | null>(null);
+
+  async function handleGenerateMicroSteps(item: SubmateriItem) {
+    if (microStepsById[item.id]) {
+      setMicroStepsById((prev) => {
+        const next = { ...prev };
+        delete next[item.id];
+        return next;
+      });
+      return;
+    }
+
+    setLoadingMicroId(item.id);
+    try {
+      const res = await fetch("/api/feynman", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "micro-steps",
+          subtest: item.subtests[0] ?? "PU",
+          topic: item.title,
+          topicGroup: item.topicGroup,
+        }),
+      });
+      const json = (await res.json()) as { ok?: boolean; steps?: string[] };
+      if (res.ok && json.ok && Array.isArray(json.steps) && json.steps.length > 0) {
+        setMicroStepsById((prev) => ({ ...prev, [item.id]: json.steps! }));
+        return;
+      }
+      throw new Error("Fallback");
+    } catch {
+      setMicroStepsById((prev) => ({
+        ...prev,
+        [item.id]: [
+          `5 Menit 1 — Peta Konsep: Baca ringkasan definisi inti & 2 contoh paling dasar dari ${item.title}.`,
+          `5 Menit 2 — Latihan Ringan: Kerjakan 2 soal mudah topik ${item.title} tanpa timer.`,
+          `5 Menit 3 — Cek Paham: Tulis 1 kalimat rangkuman ${item.title} di catatanmu.`,
+        ],
+      }));
+    } finally {
+      setLoadingMicroId(null);
+    }
+  }
+
+  useEffect(() => {
+    if (initialSection && UTBK_SECTIONS.some((s) => s.code === initialSection)) {
+      const target = initialSection as SectionCode;
+      setOpenSections({
+        A: target === "A",
+        B: target === "B",
+        C: target === "C",
+        D: target === "D",
+        E: target === "E",
+        F: target === "F",
+        G: target === "G",
+        H: target === "H",
+      });
+    }
+  }, [initialSection]);
+
+  useEffect(() => {
+    if (initialReviewOnly) {
+      setShowReviewPanel(true);
+    }
+  }, [initialReviewOnly]);
+
+  // Friend Sharing state
   const [sharedMaterials, setSharedMaterials] = useState<SharedMaterialRow[]>(
     initialSharedMaterials
   );
-  const [savingId, setSavingId] = useState<string | null>(null);
-
-  // 4-Step Study Detail Modal state
-  const [activeSubmateri, setActiveSubmateri] = useState<SubmateriItem | null>(
-    null
-  );
-  const [modalStep, setModalStep] = useState<1 | 2 | 3 | 4>(1);
-  const [draftYoutube, setDraftYoutube] = useState("");
-  const [draftCorrect, setDraftCorrect] = useState(0);
-  const [draftTotal, setDraftTotal] = useState(0);
-  const [draftReviewDate, setDraftReviewDate] = useState("");
-  const [draftNote, setDraftNote] = useState("");
-
-  // Send-to-Friend Modal inside Bank Materi
   const [giftItem, setGiftItem] = useState<SubmateriItem | null>(null);
   const [recipientId, setRecipientId] = useState<string>(
     friends[0]?.friend_id ?? ""
@@ -102,241 +188,146 @@ export function BankMateriClient({
   const [senderNote, setSenderNote] = useState("");
   const [sendingGift, setSendingGift] = useState(false);
 
-  const progressMap = useMemo(() => {
-    const map = new Map<string, UserSubmateriProgressRow>();
-    for (const row of progressRows) {
-      map.set(row.submateri_id, row);
-    }
-    return map;
-  }, [progressRows]);
+  const unreadSharedCount = sharedMaterials.filter((m) => !m.is_read).length;
 
-  const currentPlaylistObj = useMemo(
-    () =>
-      CURRICULUM_PLAYLISTS.find((p) => p.id === selectedPlaylist) ??
-      CURRICULUM_PLAYLISTS[0],
-    [selectedPlaylist]
-  );
-
-  const submateriByChapter = useMemo(() => {
+  const filteredSections = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return currentPlaylistObj.chapters.map((chapter) => {
-      const items = ALL_SUBMATERI.filter((item) => {
-        if (item.chapterId !== chapter.id) return false;
-        const st = progressMap.get(item.id)?.status ?? "belum";
-        if (statusFilter !== "ALL" && st !== statusFilter) return false;
-        if (q && !item.title.toLowerCase().includes(q) && !chapter.title.toLowerCase().includes(q)) {
+
+    return UTBK_SECTIONS.filter((sec) => {
+      if (clusterTab !== "ALL" && !sec.clusters.includes(clusterTab)) {
+        return false;
+      }
+      if (subtestFilter !== "ALL" && !sec.subtests.includes(subtestFilter)) {
+        return false;
+      }
+      return true;
+    }).map((sec) => {
+      const allSecItems = UTBK_2026_SUBMATERI.filter(
+        (i) => i.section === sec.code
+      );
+      const secStats = computeProgressPct(
+        allSecItems,
+        state.progress,
+        state.weightedMode
+      );
+
+      const visibleItems = allSecItems.filter((item) => {
+        const entry = state.progress[item.id];
+        const st = entry?.status ?? item.defaultStatus;
+        const stars = entry?.stars ?? 0;
+
+        if (priorityFilter !== "ALL" && item.priority !== priorityFilter) {
+          return false;
+        }
+        if (statusFilter !== "ALL" && st !== statusFilter) {
+          return false;
+        }
+        if (lowStarOnly && !(stars >= 1 && stars < 3)) {
+          return false;
+        }
+        if (
+          q &&
+          !item.title.toLowerCase().includes(q) &&
+          !item.topicGroup.toLowerCase().includes(q) &&
+          !sec.title.toLowerCase().includes(q)
+        ) {
           return false;
         }
         return true;
       });
-      const allChapterItems = ALL_SUBMATERI.filter(
-        (item) => item.chapterId === chapter.id
-      );
-      const masteredCount = allChapterItems.filter((item) => {
-        const st = progressMap.get(item.id)?.status;
-        return st === "paham" || st === "cukup";
-      }).length;
-      return { chapter, items, allChapterItems, masteredCount };
+
+      return {
+        section: sec,
+        allSecItems,
+        visibleItems,
+        secStats,
+      };
     });
-  }, [currentPlaylistObj, progressMap, statusFilter, searchQuery]);
+  }, [
+    clusterTab,
+    subtestFilter,
+    priorityFilter,
+    statusFilter,
+    lowStarOnly,
+    searchQuery,
+    state.progress,
+    state.weightedMode,
+  ]);
 
-  const playlistStats = useMemo(() => {
-    const allInPlaylist = ALL_SUBMATERI.filter(
-      (i) => i.playlistId === selectedPlaylist
-    );
-    const pahamCount = allInPlaylist.filter(
-      (i) => progressMap.get(i.id)?.status === "paham"
-    ).length;
-    const cukupCount = allInPlaylist.filter(
-      (i) => progressMap.get(i.id)?.status === "cukup"
-    ).length;
-    return {
-      total: allInPlaylist.length,
-      mastered: pahamCount + cukupCount,
-      pahamCount,
-    };
-  }, [selectedPlaylist, progressMap]);
+  const hasActiveFilter =
+    priorityFilter !== "ALL" ||
+    statusFilter !== "ALL" ||
+    subtestFilter !== "ALL" ||
+    lowStarOnly ||
+    searchQuery.trim().length > 0;
 
-  const unreadSharedCount = sharedMaterials.filter((m) => !m.is_read).length;
+  async function handleStatusChange(item: SubmateriItem, next: StudyStatus) {
+    const prev = state.progress[item.id]?.status ?? item.defaultStatus;
+    updateSubmateri(item.id, { status: next }, true);
 
-  function openDetailModal(item: SubmateriItem) {
-    const row = progressMap.get(item.id);
-    setActiveSubmateri(item);
-    setModalStep(1);
-    setDraftYoutube(row?.custom_youtube_url ?? "");
-    setDraftCorrect(row?.practice_correct ?? 0);
-    setDraftTotal(row?.practice_total ?? 0);
-    setDraftReviewDate(row?.next_review_date ?? "");
-    setDraftNote(row?.personal_note ?? "");
-  }
-
-  async function upsertSubmateri(
-    item: SubmateriItem,
-    patch: Partial<UserSubmateriProgressRow>,
-    awardIfNewlyPaham = true
-  ) {
-    if (!schemaReady) {
-      pushToast(
-        "Run supabase/phase2_complete_migration.sql in Supabase SQL Editor first.",
-        "error"
-      );
-      return;
-    }
-
-    setSavingId(item.id);
-    try {
-      const supabase = createSupabaseBrowserClient();
-      const prev = progressMap.get(item.id);
-      const nextStatus = patch.status ?? prev?.status ?? "belum";
-
-      const { data, error } = await supabase
-        .from("user_submateri_progress")
-        .upsert(
-          {
-            user_id: userId,
-            submateri_id: item.id,
-            playlist_id: item.playlistId,
-            status: nextStatus,
-            custom_youtube_url:
-              patch.custom_youtube_url !== undefined
-                ? patch.custom_youtube_url
-                : (prev?.custom_youtube_url ?? null),
-            practice_correct:
-              patch.practice_correct ?? prev?.practice_correct ?? 0,
-            practice_total: patch.practice_total ?? prev?.practice_total ?? 0,
-            next_review_date:
-              patch.next_review_date !== undefined
-                ? patch.next_review_date
-                : (prev?.next_review_date ?? null),
-            personal_note: patch.personal_note ?? prev?.personal_note ?? "",
-          },
-          { onConflict: "user_id,submateri_id" }
-        )
-        .select(
-          "id, user_id, submateri_id, playlist_id, status, custom_youtube_url, practice_correct, practice_total, next_review_date, personal_note, updated_at"
-        )
-        .single<UserSubmateriProgressRow>();
-
-      if (error || !data) {
-        pushToast(error?.message ?? "Failed to save submateri progress.", "error");
-        return;
-      }
-
-      setProgressRows((rows) => {
-        const idx = rows.findIndex((r) => r.submateri_id === data.submateri_id);
-        if (idx >= 0) {
-          const copy = [...rows];
-          copy[idx] = data;
-          return copy;
-        }
-        return [data, ...rows];
-      });
-
-      if (awardIfNewlyPaham && nextStatus === "paham" && prev?.status !== "paham") {
-        const res = await awardUserRewards(supabase, userId, 25, 10);
+    if (next === "Selesai" && prev !== "Selesai" && userId) {
+      try {
+        const supabase = createSupabaseBrowserClient();
+        const res = await awardUserRewards(supabase, userId, 15, 5);
         pushToast(
           res.data?.leveledUp
-            ? `Paham Banget! +25 XP & +10 Coins · LEVEL UP Lv.${res.data.level}`
-            : "Paham Banget! +25 XP & +10 Coins",
+            ? `Selesai! +15 XP & +5 Koin • NAIK LEVEL Lv.${res.data.level}`
+            : `"${item.title}" selesai! +15 XP & +5 Koin`,
           "success"
         );
         router.refresh();
+      } catch {
+        pushToast(`"${item.title}" ditandai Selesai!`, "success");
       }
-    } finally {
-      setSavingId(null);
     }
   }
 
-  async function handleBulkChapterStatus(
-    items: SubmateriItem[],
-    status: UnderstandingLevel
-  ) {
-    if (!schemaReady) {
-      pushToast(
-        "Run supabase/phase2_complete_migration.sql in Supabase SQL Editor first.",
-        "error"
-      );
-      return;
-    }
-
-    setSavingId(items[0]?.chapterId ?? "bulk");
+  async function handleOpenSharedTab() {
+    setActiveView("shared");
+    const unreadIds = sharedMaterials.filter((m) => !m.is_read).map((m) => m.id);
+    if (unreadIds.length === 0) return;
     try {
       const supabase = createSupabaseBrowserClient();
-      const payload = items.map((item) => {
-        const prev = progressMap.get(item.id);
-        return {
-          user_id: userId,
-          submateri_id: item.id,
-          playlist_id: item.playlistId,
-          status,
-          custom_youtube_url: prev?.custom_youtube_url ?? null,
-          practice_correct: prev?.practice_correct ?? 0,
-          practice_total: prev?.practice_total ?? 0,
-          next_review_date: prev?.next_review_date ?? null,
-          personal_note: prev?.personal_note ?? "",
-        };
-      });
-
-      const { data, error } = await supabase
-        .from("user_submateri_progress")
-        .upsert(payload, { onConflict: "user_id,submateri_id" })
-        .select(
-          "id, user_id, submateri_id, playlist_id, status, custom_youtube_url, practice_correct, practice_total, next_review_date, personal_note, updated_at"
+      const { error } = await supabase
+        .from("shared_materials")
+        .update({ is_read: true })
+        .in("id", unreadIds)
+        .eq("recipient_id", userId);
+      if (!error) {
+        setSharedMaterials((prev) =>
+          prev.map((m) => ({ ...m, is_read: true }))
         );
-
-      if (error || !data) {
-        pushToast(error?.message ?? "Bulk update failed.", "error");
-        return;
+        router.refresh();
       }
-
-      const updatedRows = data as UserSubmateriProgressRow[];
-      setProgressRows((prev) => {
-        const map = new Map(prev.map((r) => [r.submateri_id, r]));
-        for (const row of updatedRows) {
-          map.set(row.submateri_id, row);
-        }
-        return Array.from(map.values());
-      });
-
-      pushToast(
-        `Updated ${updatedRows.length} submateri to ${UNDERSTANDING_META[status].label}.`,
-        "success"
-      );
-    } finally {
-      setSavingId(null);
+    } catch {
+      // Ignore offline error
     }
   }
 
   async function handleSendGift(e: React.FormEvent) {
     e.preventDefault();
     if (!giftItem || !recipientId) return;
-
     setSendingGift(true);
     try {
       const supabase = createSupabaseBrowserClient();
-      const row = progressMap.get(giftItem.id);
-      const { error } = await supabase
-        .from("shared_materials")
-        .insert({
-          sender_id: userId,
-          recipient_id: recipientId,
-          sender_name: senderDisplayName,
-          subtest: giftItem.playlistName,
-          title: giftItem.title,
-          summary: `${giftItem.playlistName} · ${giftItem.chapterTitle}`,
-          youtube_url: row?.custom_youtube_url || giftItem.youtubeSearchUrl,
-          sender_note: senderNote.trim().slice(0, 240),
-        })
-        .select("id")
-        .single();
-
+      const secObj = UTBK_SECTIONS.find((s) => s.code === giftItem.section);
+      const playlistUrl = secObj?.videos[0]?.url ?? null;
+      const { error } = await supabase.from("shared_materials").insert({
+        sender_id: userId,
+        recipient_id: recipientId,
+        sender_name: senderDisplayName,
+        subtest: giftItem.subtests.join(", "),
+        title: `${giftItem.topicGroup}: ${giftItem.title}`,
+        summary: `${giftItem.sectionTitle} (${giftItem.priority})`,
+        youtube_url: playlistUrl,
+        sender_note: senderNote.trim().slice(0, 240),
+      });
       if (error) {
         pushToast(error.message, "error");
         return;
       }
-
       await awardUserRewards(supabase, userId, 15, 0);
-      pushToast(`Sent "${giftItem.title}" to friend! (+15 XP)`, "success");
+      pushToast(`Materi "${giftItem.title}" terkirim ke teman! (+15 XP)`, "success");
       setGiftItem(null);
       setSenderNote("");
       router.refresh();
@@ -345,368 +336,645 @@ export function BankMateriClient({
     }
   }
 
-  async function handleOpenSharedTab() {
-    setActiveTab("shared");
-    const unreadIds = sharedMaterials.filter((m) => !m.is_read).map((m) => m.id);
-    if (unreadIds.length === 0) return;
-
-    const supabase = createSupabaseBrowserClient();
-    const { error } = await supabase
-      .from("shared_materials")
-      .update({ is_read: true })
-      .in("id", unreadIds)
-      .eq("recipient_id", userId)
-      .select("id");
-
-    if (!error) {
-      setSharedMaterials((prev) => prev.map((m) => ({ ...m, is_read: true })));
-      router.refresh();
-    }
-  }
-
-  async function handleSaveSharedItem(item: SharedMaterialRow) {
-    const matchedSub = ALL_SUBMATERI.find(
-      (s) => s.title.toLowerCase() === item.title.toLowerCase()
-    );
-    if (matchedSub) {
-      await upsertSubmateri(
-        matchedSub,
-        {
-          custom_youtube_url: item.youtube_url,
-          personal_note: item.sender_note
-            ? `From ${item.sender_name}: ${item.sender_note}`
-            : `Saved from ${item.sender_name}`,
-          status:
-            progressMap.get(matchedSub.id)?.status === "paham"
-              ? "paham"
-              : "cukup",
-        },
-        false
-      );
-      pushToast(`Saved "${item.title}" note & link to your curriculum.`, "success");
-      return;
-    }
-
-    // Fallback: save to user_materials if custom uploaded title
-    const supabase = createSupabaseBrowserClient();
-    const { error } = await supabase
-      .from("user_materials")
-      .upsert(
-        {
-          user_id: userId,
-          topic_key: `shared-${item.id}`,
-          subtest: item.subtest,
-          title: item.title,
-          summary: item.summary,
-          youtube_url: item.youtube_url,
-          personal_note: item.sender_note,
-          bookmarked: true,
-          source_friend_name: item.sender_name,
-        },
-        { onConflict: "user_id,topic_key" }
-      )
-      .select("id")
-      .single();
-
-    if (error) {
-      pushToast(error.message, "error");
-    } else {
-      pushToast(`Saved "${item.title}" to your library.`, "success");
-    }
-  }
-
   return (
-    <div className="space-y-5">
-      {!schemaReady && (
-        <div
-          role="status"
-          className="border-3 border-[#8c583a] bg-[#fef3c7] p-3.5 text-xs text-[#3b261c]"
-        >
-          <p className="font-pixel text-[10px] text-[#8c583a]">
-            [SETUP NEEDED] RUN PHASE 2 COMPLETE MIGRATION
-          </p>
-          <p className="mt-1">
-            Run{" "}
-            <code className="font-mono font-bold">
-              supabase/phase2_complete_migration.sql
-            </code>{" "}
-            in Supabase SQL Editor to persist 153-submateri progress and 4-step
-            study notes.
-          </p>
-        </div>
-      )}
-
+    <div className="min-w-0 space-y-5">
       <PixelCard
-        title="BANK MATERI — 153 SUBMATERI UTBK"
-        subtitle="4 Core Playlists · 4 Understanding Levels · 4-Step Study Detail Modal."
+        title="BANK MATERI UTBK 2026 (BAGIAN A–H)"
+        subtitle="Checklist submateri, playlist video Alternatifa.Project, rating 1–5 bintang, dan Jadwal Review."
         badge={
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <PixelButton
               type="button"
               size="sm"
-              variant={activeTab === "curriculum" ? "primary" : "secondary"}
-              onClick={() => setActiveTab("curriculum")}
+              variant={activeView === "curriculum" ? "primary" : "secondary"}
+              onClick={() => setActiveView("curriculum")}
             >
-              <PixelIcon name="books" className="h-3.5 w-3.5" />
-              <span>153 CURRICULUM</span>
+              <BookOpen className="h-3.5 w-3.5 shrink-0" />
+              <span>Kurikulum A–H</span>
             </PixelButton>
-            <PixelButton
-              type="button"
-              size="sm"
-              variant={activeTab === "shared" ? "moss" : "secondary"}
-              onClick={handleOpenSharedTab}
-            >
-              <PixelIcon name="inbox" className="h-3.5 w-3.5" />
-              <span>
-                SHARED ({unreadSharedCount > 0 ? `${unreadSharedCount} NEW` : sharedMaterials.length})
-              </span>
-            </PixelButton>
+            {friends.length > 0 || sharedMaterials.length > 0 ? (
+              <PixelButton
+                type="button"
+                size="sm"
+                variant={activeView === "shared" ? "moss" : "secondary"}
+                onClick={handleOpenSharedTab}
+              >
+                <Inbox className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  Kiriman Teman (
+                  {unreadSharedCount > 0
+                    ? `${unreadSharedCount} Baru`
+                    : sharedMaterials.length}
+                  )
+                </span>
+              </PixelButton>
+            ) : null}
           </div>
         }
       >
-        {activeTab === "curriculum" ? (
+        {activeView === "curriculum" ? (
           <div className="space-y-4">
-            {/* 4 Playlist Selector Tabs */}
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              {CURRICULUM_PLAYLISTS.map((pl) => {
-                const count = ALL_SUBMATERI.filter(
-                  (i) => i.playlistId === pl.id
-                ).length;
-                const active = selectedPlaylist === pl.id;
-                return (
-                  <button
-                    key={pl.id}
-                    type="button"
-                    onClick={() => setSelectedPlaylist(pl.id)}
-                    className={`border-2 px-3 py-2 text-left transition-colors cursor-pointer ${
-                      active
-                        ? "border-[#3b261c] bg-[#3b261c] text-[#ffd166] shadow-[0_2px_0_0_#261710]"
-                        : "border-[#8c583a] bg-[#faf3e6] text-[#2a1810] hover:bg-[#fffdf9]"
-                    }`}
-                  >
-                    <p className="truncate text-xs font-bold">{pl.name}</p>
-                    <p
-                      className={`mt-0.5 font-pixel text-[8px] ${
-                        active ? "text-[#faf3e6]" : "text-[#6e4e37]"
+            {/* Top Cluster Tabs: Semua A–H | TPS | LBM + Jadwal Review Button */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#5C4033]/35 pb-4">
+              <div
+                role="tablist"
+                aria-label="Filter Kelompok Kurikulum"
+                className="flex flex-wrap gap-2"
+              >
+                {(
+                  [
+                    {
+                      id: "ALL" as const,
+                      label: "Semua A–H",
+                    },
+                    {
+                      id: "TPS" as const,
+                      label: "TPS (90 Soal)",
+                    },
+                    {
+                      id: "LBM" as const,
+                      label: "LBM (70 Soal)",
+                    },
+                  ] as const
+                ).map((tab) => {
+                  const active = clusterTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setClusterTab(tab.id)}
+                      className={`inline-flex items-center gap-2 whitespace-nowrap border px-3.5 py-2 text-xs font-bold transition-colors cursor-pointer ${
+                        active
+                          ? "border-[#3B2314] bg-[#2D1B10] text-[#E9A825]"
+                          : "rpg-subcard border-[#5C4033]/50 bg-[#FAF3E6] text-[#2D1B10] hover:border-[#3B2314]"
                       }`}
                     >
-                      {count} SUBMATERI
-                    </p>
-                  </button>
-                );
-              })}
+                      <span>{tab.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowReviewPanel((p) => !p)}
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 border px-3 py-2 text-xs font-bold transition-colors cursor-pointer ${
+                  showReviewPanel
+                    ? "border-[#3B2314] bg-[#D97724] text-[#FFFDF9]"
+                    : "border-[#5C4033]/50 bg-[#FAF3E6] rpg-subcard text-[#2D1B10] hover:border-[#3B2314]"
+                }`}
+              >
+                <RefreshCw className="h-3.5 w-3.5 shrink-0" />
+                <span>Jadwal Review ({analytics.reviewQueue.length})</span>
+              </button>
             </div>
 
-            {/* Active Playlist Progress Bar */}
-            <div className="border-2 border-[#d4be98] bg-[#faf3e6] p-3">
-              <PixelProgressBar
-                value={playlistStats.mastered}
-                max={playlistStats.total}
-                label={`${currentPlaylistObj.name} Mastery (Cukup + Paham Banget)`}
-                tone="moss"
-              />
-            </div>
+            {/* Jadwal Review Panel (1–2 stars or > 7 days unreviewed) */}
+            {showReviewPanel && (
+              <div className="rpg-subcard border border-[#D97724]/70 bg-[#FAF3E6] p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <AlertCircle className="h-4 w-4 shrink-0 text-[#D97724]" />
+                    <h3 className="font-pixel text-[10px] text-[#D97724]">
+                      JADWAL REVIEW ULANG (1–2 BINTANG ATAU &gt; 7 HARI BELUM DIREVIEW)
+                    </h3>
+                  </div>
+                  <span className="whitespace-nowrap shrink-0 text-xs font-bold">
+                    {analytics.reviewQueue.length} Submateri
+                  </span>
+                </div>
 
-            {/* Smooth Search & Understanding Filter */}
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={`Cari submateri di ${currentPlaylistObj.name}...`}
-                className="pixel-input w-full max-w-md bg-[#FFFDF9] px-3 py-2 text-xs sm:text-sm text-[#3B261C] placeholder:text-[#8C583A]/60"
-              />
+                {analytics.reviewQueue.length === 0 ? (
+                  <p className="text-xs text-[#6e4e37]">
+                    Semua materi yang sudah dipelajari masih segar (direview dalam 7
+                    hari terakhir dan tidak ada yang 1–2 Bintang).
+                  </p>
+                ) : (
+                  <ul className="max-h-64 divide-y divide-[#5C4033]/25 overflow-y-auto border border-[#5C4033]/50 bg-[#FFFDF9] rpg-surface">
+                    {analytics.reviewQueue.map(({ item, entry, reason }) => (
+                      <li
+                        key={item.id}
+                        className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-xs"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <span className="mr-2 whitespace-nowrap font-pixel text-[9px] text-[#D97724]">
+                            [{item.section} • {item.priority}]
+                          </span>
+                          <strong className="capitalize">{item.title}</strong>
+                          <span className="ml-2 text-[#6e4e37]">
+                            ({item.topicGroup} — {reason})
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2.5 shrink-0">
+                          <span className="whitespace-nowrap text-[11px] text-[#6e4e37]">
+                            {entry?.stars ? `${entry.stars} Bintang` : "Belum dinilai"}
+                          </span>
+                          <PixelButton
+                            type="button"
+                            variant="moss"
+                            size="sm"
+                            onClick={() => {
+                              markReviewedToday(item.id);
+                              pushToast(
+                                `"${item.title}" ditandai sudah direview hari ini!`,
+                                "success"
+                              );
+                            }}
+                          >
+                            <CheckCircle2 className="h-3 w-3 shrink-0" />
+                            <span>Sudah Direview</span>
+                          </PixelButton>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
 
-              <div className="flex flex-wrap gap-1.5">
+            {/* Calm Filters Grid (1/2/3 cols max) */}
+            <div className="rpg-subcard grid grid-cols-1 gap-3 border border-[#5C4033]/50 bg-[#FAF3E6] p-4 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="relative sm:col-span-2 lg:col-span-2">
+                <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-[#8c583a]" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Cari submateri, topik, atau bagian..."
+                  aria-label="Cari submateri"
+                  className="pixel-input w-full pl-8 pr-3 py-1.5 text-xs"
+                />
+              </div>
+
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setStatusFilter("ALL")}
-                  className={`border-2 px-2 py-1 font-pixel text-[8px] cursor-pointer ${
-                    statusFilter === "ALL"
-                      ? "border-[#3b261c] bg-[#3b261c] text-[#ffd166]"
-                      : "border-[#8c583a] bg-[#faf3e6] text-[#3b261c]"
+                  onClick={() => setLowStarOnly((p) => !p)}
+                  aria-pressed={lowStarOnly}
+                  className={`flex-1 inline-flex items-center justify-center gap-1.5 whitespace-nowrap border px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                    lowStarOnly
+                      ? "border-[#3B2314] bg-[#D97724] text-[#FFFDF9]"
+                      : "border-[#5C4033]/50 bg-[#FFFDF9] text-[#2D1B10] rpg-surface hover:border-[#3B2314]"
                   }`}
                 >
-                  ALL
+                  <Filter className="h-3.5 w-3.5 shrink-0" />
+                  <span>&lt; 3 Bintang</span>
                 </button>
-                {UNDERSTANDING_ORDER.map((lvl) => (
+
+                {hasActiveFilter && (
                   <button
-                    key={lvl}
                     type="button"
-                    onClick={() => setStatusFilter(lvl)}
-                    className={`border-2 px-2 py-1 font-pixel text-[8px] cursor-pointer ${
-                      statusFilter === lvl
-                        ? "border-[#3b261c] bg-[#d97724] text-[#fffdf9]"
-                        : "border-[#8c583a] bg-[#faf3e6] text-[#3b261c]"
-                    }`}
+                    onClick={() => {
+                      setPriorityFilter("ALL");
+                      setStatusFilter("ALL");
+                      setSubtestFilter("ALL");
+                      setLowStarOnly(false);
+                      setSearchQuery("");
+                    }}
+                    className="whitespace-nowrap shrink-0 border border-[#5C4033]/50 bg-[#FFFDF9] rpg-surface px-3 py-1.5 text-xs font-bold hover:bg-[#E9A825] cursor-pointer"
                   >
-                    {UNDERSTANDING_META[lvl].shortLabel.toUpperCase()}
+                    Reset
                   </button>
-                ))}
+                )}
+              </div>
+
+              <div>
+                <select
+                  aria-label="Filter Prioritas"
+                  value={priorityFilter}
+                  onChange={(e) =>
+                    setPriorityFilter(e.target.value as "ALL" | PriorityLevel)
+                  }
+                  className="pixel-input w-full px-2.5 py-1.5 text-xs font-bold cursor-pointer"
+                >
+                  <option value="ALL">Semua Prioritas</option>
+                  <option value="P1">Prioritas P1 (Wajib)</option>
+                  <option value="P2">Prioritas P2 (Penguat)</option>
+                  <option value="P3">Prioritas P3 (Pelengkap)</option>
+                </select>
+              </div>
+
+              <div>
+                <select
+                  aria-label="Filter Status"
+                  value={statusFilter}
+                  onChange={(e) =>
+                    setStatusFilter(e.target.value as "ALL" | StudyStatus)
+                  }
+                  className="pixel-input w-full px-2.5 py-1.5 text-xs font-bold cursor-pointer"
+                >
+                  <option value="ALL">Semua Status</option>
+                  <option value="Belum">Status: Belum</option>
+                  <option value="Sedang">Status: Sedang</option>
+                  <option value="Selesai">Status: Selesai</option>
+                </select>
+              </div>
+
+              <div>
+                <select
+                  aria-label="Filter Subtes"
+                  value={subtestFilter}
+                  onChange={(e) =>
+                    setSubtestFilter(e.target.value as "ALL" | SubtestCode)
+                  }
+                  className="pixel-input w-full px-2.5 py-1.5 text-xs font-bold cursor-pointer"
+                >
+                  <option value="ALL">Semua 7 Subtes</option>
+                  {UTBK_SUBTESTS.map((st) => (
+                    <option key={st.code} value={st.code}>
+                      {st.code} — {st.name}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
 
-            {/* Collapsible Chapters (Bab) + Bulk Actions */}
-            <div className="space-y-3">
-              {submateriByChapter.map(
-                ({ chapter, items, allChapterItems, masteredCount }) => {
-                  const isCollapsed = Boolean(collapsedChapters[chapter.id]);
-                  if (items.length === 0 && (searchQuery || statusFilter !== "ALL")) {
+            {/* Accordion per Section (Bagian A–H) */}
+            <div className="space-y-4">
+              {filteredSections.map(
+                ({ section, visibleItems, secStats }) => {
+                  if (hasActiveFilter && visibleItems.length === 0) {
                     return null;
+                  }
+                  const isOpen =
+                    hasActiveFilter || Boolean(openSections[section.code]);
+
+                  const groupedByTopic: {
+                    topicGroup: string;
+                    items: SubmateriItem[];
+                  }[] = [];
+                  for (const item of visibleItems) {
+                    const last = groupedByTopic[groupedByTopic.length - 1];
+                    if (last && last.topicGroup === item.topicGroup) {
+                      last.items.push(item);
+                    } else {
+                      groupedByTopic.push({
+                        topicGroup: item.topicGroup,
+                        items: [item],
+                      });
+                    }
                   }
 
                   return (
                     <section
-                      key={chapter.id}
-                      className="border-3 border-[#3b261c] bg-[#faf3e6]"
+                      key={section.code}
+                      className="rpg-surface min-w-0 border border-[#5C4033]/50 bg-[#FFFDF9]"
                     >
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-[#d4be98] bg-[#f2e4c9] px-3.5 py-2.5">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setCollapsedChapters((prev) => ({
-                              ...prev,
-                              [chapter.id]: !prev[chapter.id],
-                            }))
-                          }
-                          className="flex items-center gap-2 text-left cursor-pointer"
-                        >
-                          <span className="font-pixel text-[10px] text-[#3b261c]">
-                            {isCollapsed ? "[+]" : "[-]"}
+                      {/* Accordion Header */}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOpenSections((prev) => ({
+                            ...prev,
+                            [section.code]: !prev[section.code],
+                          }))
+                        }
+                        aria-expanded={isOpen}
+                        className="rpg-subcard flex w-full flex-wrap items-center justify-between gap-4 border-b border-[#5C4033]/35 bg-[#FAF3E6] px-4 py-3.5 text-left cursor-pointer"
+                      >
+                        <div className="flex min-w-0 flex-1 items-start gap-3">
+                          <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center border border-[#5C4033]/50 bg-[#2D1B10] text-[#E9A825]">
+                            {isOpen ? (
+                              <ChevronDown className="h-4 w-4" />
+                            ) : (
+                              <ChevronRight className="h-4 w-4" />
+                            )}
                           </span>
-                          <span className="text-xs sm:text-sm font-bold text-[#2a1810]">
-                            {chapter.title}
-                          </span>
-                          <PixelBadge tone="amber">
-                            {masteredCount}/{allChapterItems.length}
-                          </PixelBadge>
-                        </button>
-
-                        {/* Bulk Actions per Chapter */}
-                        <div className="flex flex-wrap gap-1.5">
-                          <button
-                            type="button"
-                            disabled={savingId === chapter.id}
-                            onClick={() =>
-                              void handleBulkChapterStatus(
-                                allChapterItems,
-                                "cukup"
-                              )
-                            }
-                            className="border border-[#8c583a] bg-[#fffdf9] px-2 py-0.5 text-[10px] font-bold text-[#3b261c] hover:bg-[#ffd166] cursor-pointer"
-                          >
-                            Bulk: Cukup
-                          </button>
-                          <button
-                            type="button"
-                            disabled={savingId === chapter.id}
-                            onClick={() =>
-                              void handleBulkChapterStatus(
-                                allChapterItems,
-                                "paham"
-                              )
-                            }
-                            className="border border-[#2d6336] bg-[#c7e6cb] px-2 py-0.5 text-[10px] font-bold text-[#173a1d] hover:brightness-95 cursor-pointer"
-                          >
-                            Bulk: Paham
-                          </button>
-                          <button
-                            type="button"
-                            disabled={savingId === chapter.id}
-                            onClick={() =>
-                              void handleBulkChapterStatus(
-                                allChapterItems,
-                                "belum"
-                              )
-                            }
-                            className="border border-[#8c583a] bg-[#faf3e6] px-2 py-0.5 text-[10px] font-bold text-[#6e4e37] hover:bg-[#fffdf9] cursor-pointer"
-                          >
-                            Reset
-                          </button>
-                        </div>
-                      </div>
-
-                      {!isCollapsed && (
-                        <ul className="divide-y divide-[#e6d5b8]">
-                          {items.map((item) => {
-                            const row = progressMap.get(item.id);
-                            const level: UnderstandingLevel =
-                              row?.status ?? "belum";
-                            const meta = UNDERSTANDING_META[level];
-                            return (
-                              <li
-                                key={item.id}
-                                className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 hover:bg-[#fffdf9]"
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() => openDetailModal(item)}
-                                  className="min-w-0 flex-1 text-left cursor-pointer"
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <h3 className="text-sm sm:text-base font-bold">
+                                {section.title}
+                              </h3>
+                              {section.clusters.map((cl) => (
+                                <PixelBadge
+                                  key={cl}
+                                  tone={cl === "TPS" ? "amber" : "moss"}
                                 >
-                                  <p className="text-xs sm:text-sm font-semibold text-[#2a1810]">
-                                    {item.title}
-                                  </p>
-                                  <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-[#6e4e37]">
-                                    {row && row.practice_total > 0 && (
-                                      <span>
-                                        Latih:{" "}
-                                        {Math.round(
-                                          (row.practice_correct /
-                                            row.practice_total) *
-                                            100
-                                        )}
-                                        % ({row.practice_correct}/
-                                        {row.practice_total})
+                                  {cl}
+                                </PixelBadge>
+                              ))}
+                              {section.subtests.map((st) => (
+                                <PixelBadge key={st} tone="wood">
+                                  {st}
+                                </PixelBadge>
+                              ))}
+                              {section.allNew && (
+                                <PixelBadge tone="berry">BARU SEMUA</PixelBadge>
+                              )}
+                            </div>
+                            <p className="mt-1 text-xs text-[#6e4e37]">
+                              {section.subtitle}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="w-full sm:w-48 shrink-0">
+                          <PixelProgressBar
+                            value={secStats.completed}
+                            max={secStats.total}
+                            label={`${secStats.pct}% Selesai`}
+                            tone={secStats.pct >= 80 ? "moss" : "amber"}
+                          />
+                        </div>
+                      </button>
+
+                      {isOpen && (
+                        <div className="p-4 sm:p-5 space-y-4">
+                          {/* Curated YouTube Playlists (Alternatifa.Project, etc.) */}
+                          <div className="rpg-subcard border border-[#5C4033]/50 bg-[#FAF3E6] p-3.5">
+                            <p className="mb-2.5 font-pixel text-[9px] text-[#6e4e37]">
+                              PLAYLIST & SUMBER VIDEO BAGIAN {section.code}:
+                            </p>
+                            <div className="flex flex-wrap gap-2">
+                              {section.videos.map((vid) => (
+                                <a
+                                  key={`${section.code}-${vid.title}`}
+                                  href={vid.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className={`inline-flex items-center gap-1.5 border px-3 py-1.5 text-xs font-bold transition-colors ${
+                                    vid.isAlternatifa
+                                      ? "border-[#3B2314] bg-[#3A7D44] text-[#FFFDF9] hover:brightness-110"
+                                      : "border-[#5C4033]/50 bg-[#FFFDF9] text-[#2D1B10] rpg-surface hover:border-[#3B2314]"
+                                  }`}
+                                >
+                                  <PlayCircle className="h-3.5 w-3.5 shrink-0" />
+                                  <span>{vid.title}</span>
+                                  <ExternalLink className="h-3 w-3 shrink-0 opacity-80" />
+                                </a>
+                              ))}
+                            </div>
+                          </div>
+
+                          {/* Topic Groups & Individual Submateri Rows */}
+                          <div className="space-y-4">
+                            {groupedByTopic.map(({ topicGroup, items }) => {
+                              const sample = items[0];
+                              return (
+                                <div
+                                  key={topicGroup}
+                                  className="border border-[#5C4033]/50"
+                                >
+                                  <div className="rpg-subcard flex flex-wrap items-center justify-between gap-2 border-b border-[#5C4033]/35 bg-[#FAF3E6] px-4 py-2.5">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span className="text-xs sm:text-sm font-bold">
+                                        {topicGroup}
                                       </span>
-                                    )}
-                                    {row?.next_review_date && (
-                                      <span>Ulang: {row.next_review_date}</span>
-                                    )}
-                                    {row?.personal_note && (
-                                      <span className="truncate max-w-[220px]">
-                                        Note: {row.personal_note}
-                                      </span>
-                                    )}
+                                      <PixelBadge
+                                        tone={
+                                          sample.priority === "P1"
+                                            ? "berry"
+                                            : sample.priority === "P2"
+                                              ? "amber"
+                                              : "sky"
+                                        }
+                                      >
+                                        {sample.priority}
+                                      </PixelBadge>
+                                      {sample.isNew && (
+                                        <PixelBadge tone="moss">BARU</PixelBadge>
+                                      )}
+                                    </div>
+                                    <span className="whitespace-nowrap shrink-0 text-[11px] font-semibold text-[#6e4e37]">
+                                      {items.length} Submateri
+                                    </span>
                                   </div>
-                                </button>
 
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  <select
-                                    aria-label={`Understanding level for ${item.title}`}
-                                    value={level}
-                                    disabled={savingId === item.id}
-                                    onChange={(e) =>
-                                      void upsertSubmateri(item, {
-                                        status: e.target
-                                          .value as UnderstandingLevel,
-                                      })
-                                    }
-                                    className="pixel-input bg-[#FFFDF9] px-2 py-1 text-[11px] font-bold text-[#3B261C] cursor-pointer"
-                                  >
-                                    {UNDERSTANDING_ORDER.map((opt) => (
-                                      <option key={opt} value={opt}>
-                                        {UNDERSTANDING_META[opt].label}
-                                      </option>
-                                    ))}
-                                  </select>
+                                  <ul className="divide-y divide-[#5C4033]/25">
+                                    {items.map((item) => {
+                                      const entry = state.progress[item.id];
+                                      const curStatus =
+                                        entry?.status ?? item.defaultStatus;
+                                      const curStars = entry?.stars ?? 0;
+                                      const curNote = entry?.note ?? "";
+                                      const curReviewed =
+                                        entry?.last_reviewed_at ?? null;
+                                      const noteOpen =
+                                        Boolean(expandedNotes[item.id]) ||
+                                        curNote.length > 0;
 
-                                  <PixelBadge tone={meta.tone}>
-                                    {meta.shortLabel.toUpperCase()}
-                                  </PixelBadge>
+                                      return (
+                                        <li
+                                          key={item.id}
+                                          className="px-4 py-3 transition-colors hover:bg-[#FAF3E6]/45"
+                                        >
+                                          <div className="flex flex-wrap items-center justify-between gap-3">
+                                            {/* Left: Title & Quick Actions */}
+                                            <div className="min-w-0 flex-1">
+                                              <div className="flex flex-wrap items-center gap-1.5">
+                                                <span
+                                                  className={`text-xs sm:text-sm font-semibold capitalize ${
+                                                    curStatus === "Selesai"
+                                                      ? "text-[#3A7D44] line-through"
+                                                      : ""
+                                                  }`}
+                                                >
+                                                  {item.title}
+                                                </span>
+                                                <span className="whitespace-nowrap shrink-0 border border-[#5C4033]/50 px-1.5 py-0.5 font-pixel text-[8px]">
+                                                  {item.priority}
+                                                </span>
+                                                {item.isNew && (
+                                                  <span className="whitespace-nowrap shrink-0 border border-[#D97724]/60 bg-[#D97724]/15 px-1.5 py-0.5 font-pixel text-[8px] text-[#D97724]">
+                                                    BARU
+                                                  </span>
+                                                )}
+                                              </div>
 
-                                  <PixelButton
-                                    type="button"
-                                    size="sm"
-                                    variant="secondary"
-                                    onClick={() => openDetailModal(item)}
-                                  >
-                                    4-STEP
-                                  </PixelButton>
+                                              <div className="mt-1.5 flex flex-wrap items-center gap-3 text-[11px] text-[#6e4e37]">
+                                                <span className="inline-flex items-center gap-1">
+                                                  <Clock className="h-3 w-3 shrink-0" />
+                                                  <span>
+                                                    Review:{" "}
+                                                    {curReviewed || "Belum ada"}
+                                                  </span>
+                                                </span>
+
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    markReviewedToday(item.id)
+                                                  }
+                                                  className="font-bold text-[#3A7D44] underline cursor-pointer"
+                                                >
+                                                  Tandai Review
+                                                </button>
+
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    setExpandedNotes((p) => ({
+                                                      ...p,
+                                                      [item.id]: !p[item.id],
+                                                    }))
+                                                  }
+                                                  className="font-bold text-[#D97724] underline cursor-pointer"
+                                                >
+                                                  {noteOpen
+                                                    ? "Tutup Catatan"
+                                                    : "+ Catatan"}
+                                                </button>
+
+                                                {friends.length > 0 && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      setGiftItem(item)
+                                                    }
+                                                    className="inline-flex items-center gap-1 font-bold text-[#6e4e37] underline cursor-pointer"
+                                                  >
+                                                    <Gift className="h-3 w-3 shrink-0" />
+                                                    <span>Kirim Teman</span>
+                                                  </button>
+                                                )}
+
+                                                <button
+                                                  type="button"
+                                                  disabled={loadingMicroId === item.id}
+                                                  onClick={() =>
+                                                    void handleGenerateMicroSteps(item)
+                                                  }
+                                                  className="inline-flex items-center gap-1 font-bold text-[#2D1B10] underline hover:text-[#D97724] cursor-pointer disabled:opacity-50"
+                                                >
+                                                  <Sparkles className="h-3 w-3 shrink-0 text-[#D97724]" />
+                                                  <span>
+                                                    {loadingMicroId === item.id
+                                                      ? "Menyiapkan..."
+                                                      : microStepsById[item.id]
+                                                        ? "Tutup Langkah Kecil"
+                                                        : "Pecah Jadi Langkah Kecil"}
+                                                  </span>
+                                                </button>
+                                              </div>
+                                            </div>
+
+                                            {/* Right: 1–5 Bintang + Status (Belum/Sedang/Selesai) */}
+                                            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                                              <div
+                                                role="group"
+                                                aria-label={`Rating bintang untuk ${item.title}`}
+                                                className="inline-flex items-center gap-0.5 border border-[#5C4033]/50 bg-[#FAF3E6] rpg-subcard px-1.5 py-1"
+                                              >
+                                                {[1, 2, 3, 4, 5].map((starVal) => {
+                                                  const filled =
+                                                    starVal <= curStars;
+                                                  return (
+                                                    <button
+                                                      key={starVal}
+                                                      type="button"
+                                                      title={`${starVal} Bintang`}
+                                                      aria-label={`${starVal} Bintang`}
+                                                      onClick={() =>
+                                                        updateSubmateri(
+                                                          item.id,
+                                                          {
+                                                            stars:
+                                                              curStars ===
+                                                              starVal
+                                                                ? 0
+                                                                : starVal,
+                                                          },
+                                                          true
+                                                        )
+                                                      }
+                                                      className="p-0.5 transition-transform hover:scale-110 cursor-pointer"
+                                                    >
+                                                      <Star
+                                                        className={`h-3.5 w-3.5 ${
+                                                          filled
+                                                            ? "fill-[#E9A825] text-[#3B2314]"
+                                                            : "text-[#8c583a]/50"
+                                                        }`}
+                                                      />
+                                                    </button>
+                                                  );
+                                                })}
+                                              </div>
+
+                                              <div
+                                                role="group"
+                                                aria-label={`Status belajar ${item.title}`}
+                                                className="inline-flex border border-[#5C4033]/50"
+                                              >
+                                                {(
+                                                  [
+                                                    "Belum",
+                                                    "Sedang",
+                                                    "Selesai",
+                                                  ] as StudyStatus[]
+                                                ).map((stOpt) => {
+                                                  const active =
+                                                    curStatus === stOpt;
+                                                  const activeStyle =
+                                                    stOpt === "Selesai"
+                                                      ? "bg-[#3A7D44] text-[#FFFDF9]"
+                                                      : stOpt === "Sedang"
+                                                        ? "bg-[#D97724] text-[#FFFDF9]"
+                                                        : "bg-[#2D1B10] text-[#E9A825]";
+                                                  return (
+                                                    <button
+                                                      key={stOpt}
+                                                      type="button"
+                                                      onClick={() =>
+                                                        void handleStatusChange(
+                                                          item,
+                                                          stOpt
+                                                        )
+                                                      }
+                                                      className={`whitespace-nowrap px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
+                                                        active
+                                                          ? activeStyle
+                                                          : "bg-[#FFFDF9] text-[#2D1B10] rpg-surface hover:bg-[#FAF3E6]"
+                                                      }`}
+                                                    >
+                                                      {stOpt}
+                                                    </button>
+                                                  );
+                                                })}
+                                              </div>
+                                            </div>
+                                          </div>
+
+                                          {microStepsById[item.id] && (
+                                            <div className="mt-2 border border-[#3A7D44]/60 bg-[#e7f6e9] p-2.5 text-xs text-[#173a1d] space-y-1">
+                                              <p className="font-pixel text-[9px] text-[#23572b]">
+                                                3 LANGKAH KECIL (5 MENIT) DARI PROF. CAPY:
+                                              </p>
+                                              <ol className="list-decimal pl-4 space-y-1 reading-passage">
+                                                {microStepsById[item.id].map((step, sIdx) => (
+                                                  <li key={sIdx}>{step}</li>
+                                                ))}
+                                              </ol>
+                                            </div>
+                                          )}
+
+                                          {noteOpen && (
+                                            <div className="mt-2.5">
+                                              <input
+                                                type="text"
+                                                value={curNote}
+                                                onChange={(e) =>
+                                                  updateSubmateri(item.id, {
+                                                    note: e.target.value,
+                                                  })
+                                                }
+                                                placeholder="Tulis catatan rumus penting, jebakan soal, atau rangkuman singkat..."
+                                                aria-label={`Catatan pribadi ${item.title}`}
+                                                className="pixel-input w-full px-2.5 py-1.5 text-xs"
+                                              />
+                                            </div>
+                                          )}
+                                        </li>
+                                      );
+                                    })}
+                                  </ul>
                                 </div>
-                              </li>
-                            );
-                          })}
-                        </ul>
+                              );
+                            })}
+                          </div>
+                        </div>
                       )}
                     </section>
                   );
@@ -715,59 +983,41 @@ export function BankMateriClient({
             </div>
           </div>
         ) : (
-          /* SHARED BY FRIENDS TAB */
-          <div className="space-y-3">
+          /* KIRIMAN TEMAN TAB */
+          <div className="space-y-4">
             {sharedMaterials.length === 0 ? (
-              <p className="border-2 border-[#d4be98] bg-[#faf3e6] p-6 text-center text-xs text-[#6e4e37]">
-                No shared study materials yet. Friends can send topics from Bank
-                Materi or attach them directly inside Cabin Chat / Private DMs.
+              <p className="rpg-subcard border border-[#5C4033]/50 bg-[#FAF3E6] p-6 text-center text-xs text-[#6e4e37]">
+                Belum ada kiriman materi dari teman. Kamu bisa mengirim topik
+                belajar ke teman dari daftar Bank Materi atau obrolan kabin.
               </p>
             ) : (
               sharedMaterials.map((item) => (
                 <article
                   key={item.id}
-                  className="border-3 border-[#3b261c] bg-[#faf3e6] p-4"
+                  className="rpg-subcard border border-[#5C4033]/50 bg-[#FAF3E6] p-4 space-y-2.5"
                 >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div>
-                      <div className="flex flex-wrap gap-1.5">
-                        <PixelBadge tone="sky">
-                          FROM {item.sender_name.toUpperCase()}
-                        </PixelBadge>
-                        <PixelBadge tone="amber">{item.subtest}</PixelBadge>
-                      </div>
-                      <h3 className="mt-2 text-sm font-bold text-[#2a1810]">
-                        {item.title}
-                      </h3>
-                    </div>
-
-                    <PixelButton
-                      type="button"
-                      variant="moss"
-                      size="sm"
-                      onClick={() => void handleSaveSharedItem(item)}
-                    >
-                      <PixelIcon name="bookmark" className="h-3.5 w-3.5" />
-                      <span>SAVE TO MY LIBRARY</span>
-                    </PixelButton>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <PixelBadge tone="sky">
+                      DARI {item.sender_name.toUpperCase()}
+                    </PixelBadge>
+                    <PixelBadge tone="amber">{item.subtest}</PixelBadge>
                   </div>
-
+                  <h3 className="text-sm font-bold">{item.title}</h3>
                   {item.sender_note && (
-                    <p className="mt-2 border-2 border-[#8c583a] bg-[#fffdf9] p-2.5 text-xs text-[#3b261c]">
-                      <strong>Tip:</strong> {item.sender_note}
+                    <p className="border border-[#5C4033]/50 bg-[#FFFDF9] rpg-surface p-3 text-xs">
+                      <strong>Catatan Teman:</strong> {item.sender_note}
                     </p>
                   )}
-
                   {item.youtube_url && (
-                    <div className="mt-2.5">
+                    <div>
                       <a
                         href={item.youtube_url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="pixel-btn inline-flex items-center gap-1.5 bg-[#fffdf9] px-3 py-1.5 text-xs font-bold text-[#3b261c]"
+                        className="pixel-btn inline-flex items-center gap-1.5 bg-[#3A7D44] px-3 py-1.5 text-xs font-bold text-[#FFFDF9]"
                       >
-                        <PixelIcon name="play" className="h-3.5 w-3.5" />
-                        <span>Open Video Link</span>
+                        <PlayCircle className="h-3.5 w-3.5 shrink-0" />
+                        <span>Buka Tautan Video</span>
                       </a>
                     </div>
                   )}
@@ -778,299 +1028,45 @@ export function BankMateriClient({
         )}
       </PixelCard>
 
-      {/* ================================================================ */}
-      {/* 4-STEP STUDY DETAIL MODAL (1 Pahami, 2 Latih, 3 Jelaskan, 4 Ulang) */}
-      {/* ================================================================ */}
-      <PixelModal
-        open={Boolean(activeSubmateri)}
-        onClose={() => setActiveSubmateri(null)}
-        title={
-          activeSubmateri
-            ? `${activeSubmateri.playlistName.toUpperCase()} — 4-STEP STUDY`
-            : "4-STEP STUDY"
-        }
-        footer={
-          activeSubmateri && (
-            <>
-              <PixelButton
-                type="button"
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  const target = activeSubmateri;
-                  setActiveSubmateri(null);
-                  setGiftItem(target);
-                  setRecipientId(friends[0]?.friend_id ?? "");
-                }}
-              >
-                <PixelIcon name="send" className="h-3.5 w-3.5" />
-                <span>SEND TO FRIEND</span>
-              </PixelButton>
-              <PixelButton
-                type="button"
-                variant="moss"
-                size="sm"
-                loading={savingId === activeSubmateri.id}
-                onClick={async () => {
-                  await upsertSubmateri(activeSubmateri, {
-                    custom_youtube_url: draftYoutube.trim() || null,
-                    practice_correct: Math.max(0, Number(draftCorrect) || 0),
-                    practice_total: Math.max(
-                      Number(draftCorrect) || 0,
-                      Number(draftTotal) || 0
-                    ),
-                    next_review_date: draftReviewDate || null,
-                    personal_note: draftNote.trim(),
-                  });
-                  pushToast("4-Step study log saved!", "success");
-                  setActiveSubmateri(null);
-                }}
-              >
-                SAVE STUDY LOG
-              </PixelButton>
-            </>
-          )
-        }
-      >
-        {activeSubmateri && (
-          <div className="space-y-4">
-            <div>
-              <p className="font-pixel text-[9px] text-[#8c583a]">
-                {activeSubmateri.chapterTitle}
-              </p>
-              <p className="mt-1 text-sm font-bold text-[#2a1810]">
-                {activeSubmateri.title}
-              </p>
-            </div>
-
-            {/* 4 Step Tabs */}
-            <div className="grid grid-cols-4 gap-1">
-              {(
-                [
-                  { n: 1, label: "1. Pahami" },
-                  { n: 2, label: "2. Latih" },
-                  { n: 3, label: "3. Jelaskan" },
-                  { n: 4, label: "4. Ulang" },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.n}
-                  type="button"
-                  onClick={() => setModalStep(tab.n)}
-                  className={`border-2 py-1.5 font-pixel text-[8px] cursor-pointer ${
-                    modalStep === tab.n
-                      ? "border-[#3b261c] bg-[#d97724] text-[#fffdf9]"
-                      : "border-[#8c583a] bg-[#faf3e6] text-[#3b261c]"
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-
-            {modalStep === 1 && (
-              <div className="space-y-3">
-                <a
-                  href={draftYoutube.trim() || activeSubmateri.youtubeSearchUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="pixel-btn inline-flex items-center gap-2 bg-[#fffdf9] px-3 py-2 text-xs font-bold text-[#3b261c]"
-                >
-                  <PixelIcon name="play" className="h-4 w-4" />
-                  <span>
-                    {draftYoutube.trim()
-                      ? "Open Your Custom YouTube Link"
-                      : "Search YouTube Lesson for This Topic"}
-                  </span>
-                </a>
-                <div>
-                  <label
-                    htmlFor="custom-yt-url"
-                    className="mb-1 block text-xs font-bold text-[#3b261c]"
-                  >
-                    Custom YouTube Video URL (Optional)
-                  </label>
-                  <input
-                    id="custom-yt-url"
-                    type="url"
-                    value={draftYoutube}
-                    onChange={(e) => setDraftYoutube(e.target.value)}
-                    placeholder="https://www.youtube.com/watch?v=..."
-                    className="pixel-input w-full bg-[#FFFDF9] px-3 py-2 text-xs text-[#3B261C] placeholder:text-[#8C583A]/60"
-                  />
-                </div>
-              </div>
-            )}
-
-            {modalStep === 2 && (
-              <div className="space-y-3">
-                <p className="text-xs text-[#5c3a21]">
-                  Log your practice accuracy for this submateri, or jump to
-                  Question Bank to generate practice questions.
-                </p>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label
-                      htmlFor="draft-correct"
-                      className="mb-1 block text-xs font-bold text-[#3b261c]"
-                    >
-                      Benar
-                    </label>
-                    <input
-                      id="draft-correct"
-                      type="number"
-                      min={0}
-                      value={draftCorrect}
-                      onChange={(e) => setDraftCorrect(Number(e.target.value))}
-                      className="pixel-input w-full bg-[#FFFDF9] px-3 py-1.5 text-xs text-[#3B261C]"
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="draft-total"
-                      className="mb-1 block text-xs font-bold text-[#3b261c]"
-                    >
-                      Total Soal
-                    </label>
-                    <input
-                      id="draft-total"
-                      type="number"
-                      min={0}
-                      value={draftTotal}
-                      onChange={(e) => setDraftTotal(Number(e.target.value))}
-                      className="pixel-input w-full bg-[#FFFDF9] px-3 py-1.5 text-xs text-[#3B261C]"
-                    />
-                  </div>
-                </div>
-                <Link
-                  href="/question-bank"
-                  className="inline-block text-xs font-bold text-[#b85d14] underline"
-                >
-                  Open Question Bank & AI Generator
-                </Link>
-              </div>
-            )}
-
-            {modalStep === 3 && (
-              <div className="space-y-3">
-                <p className="text-xs leading-relaxed text-[#5c3a21]">
-                  Test deep understanding with the Feynman technique: explain{" "}
-                  <strong>{activeSubmateri.title}</strong> in your own simple
-                  words to your Capybara buddy.
-                </p>
-                <Link
-                  href={`/feynman-tutor?topic=${encodeURIComponent(activeSubmateri.title)}`}
-                >
-                  <PixelButton type="button" variant="primary" size="sm">
-                    <PixelIcon name="mic" className="h-3.5 w-3.5" />
-                    <span>JUMP TO FEYNMAN AI TUTOR</span>
-                  </PixelButton>
-                </Link>
-              </div>
-            )}
-
-            {modalStep === 4 && (
-              <div className="space-y-3">
-                <div>
-                  <span className="mb-1.5 block text-xs font-bold text-[#3b261c]">
-                    Reschedule Review (Spaced Repetition)
-                  </span>
-                  <div className="mb-2 flex gap-1.5">
-                    {[1, 3, 7].map((days) => (
-                      <button
-                        key={days}
-                        type="button"
-                        onClick={() => setDraftReviewDate(addDaysIso(days))}
-                        className="border-2 border-[#8c583a] bg-[#faf3e6] px-2.5 py-1 font-pixel text-[8px] text-[#3b261c] hover:bg-[#ffd166] cursor-pointer"
-                      >
-                        +{days} HARI
-                      </button>
-                    ))}
-                  </div>
-                  <input
-                    type="date"
-                    value={draftReviewDate}
-                    onChange={(e) => setDraftReviewDate(e.target.value)}
-                    className="pixel-input w-full bg-[#FFFDF9] px-3 py-1.5 text-xs text-[#3B261C]"
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="draft-note"
-                    className="mb-1 block text-xs font-bold text-[#3b261c]"
-                  >
-                    Personal Study Notes
-                  </label>
-                  <textarea
-                    id="draft-note"
-                    rows={3}
-                    value={draftNote}
-                    onChange={(e) => setDraftNote(e.target.value)}
-                    placeholder="Catat rumus kunci atau jebakan soal..."
-                    className="pixel-input w-full bg-[#FFFDF9] px-3 py-2 text-xs text-[#3B261C] placeholder:text-[#8C583A]/60"
-                  />
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-      </PixelModal>
-
-      {/* Send to Friend Modal (+15 XP) */}
+      {/* Modal Kirim Materi ke Teman */}
       <PixelModal
         open={Boolean(giftItem)}
         onClose={() => setGiftItem(null)}
-        title="SEND SUBMATERI TO FRIEND (+15 XP)"
+        title="KIRIM MATERI KE TEMAN BELAJAR"
         footer={
           <>
             <PixelButton
               type="button"
               variant="secondary"
               size="sm"
-              disabled={sendingGift}
               onClick={() => setGiftItem(null)}
             >
-              CANCEL
+              BATAL
             </PixelButton>
             <PixelButton
               type="submit"
-              form="gift-submateri-form"
+              form="gift-materi-form"
               variant="moss"
               size="sm"
               loading={sendingGift}
-              disabled={friends.length === 0}
             >
-              SEND (+15 XP)
+              KIRIM MATERI
             </PixelButton>
           </>
         }
       >
-        {friends.length === 0 ? (
-          <p className="text-xs text-[#5c3a21]">
-            Add an accepted friend via Friend Code in The Burrow first.
-          </p>
-        ) : (
-          <form
-            id="gift-submateri-form"
-            onSubmit={handleSendGift}
-            className="space-y-3"
-          >
-            <p className="text-xs font-bold text-[#2a1810]">
-              {giftItem?.title}
+        {giftItem && (
+          <form id="gift-materi-form" onSubmit={handleSendGift} className="space-y-3 text-xs">
+            <p>
+              Bagikan <strong>{giftItem.title}</strong> ({giftItem.topicGroup}) ke
+              teman di The Burrow:
             </p>
             <div>
-              <label
-                htmlFor="gift-friend-select"
-                className="mb-1 block text-xs font-bold text-[#3b261c]"
-              >
-                Recipient
-              </label>
+              <label className="mb-1 block font-bold">Pilih Teman:</label>
               <select
-                id="gift-friend-select"
                 value={recipientId}
                 onChange={(e) => setRecipientId(e.target.value)}
-                className="pixel-input w-full bg-[#FFFDF9] px-3 py-2 text-xs text-[#3B261C]"
+                className="pixel-input w-full px-2.5 py-1.5 text-xs"
               >
                 {friends.map((f) => (
                   <option key={f.friend_id} value={f.friend_id}>
@@ -1080,20 +1076,13 @@ export function BankMateriClient({
               </select>
             </div>
             <div>
-              <label
-                htmlFor="gift-tip-note"
-                className="mb-1 block text-xs font-bold text-[#3b261c]"
-              >
-                Personal Tip (Optional)
-              </label>
-              <textarea
-                id="gift-tip-note"
-                rows={3}
-                maxLength={240}
+              <label className="mb-1 block font-bold">Pesan Singkat:</label>
+              <input
+                type="text"
                 value={senderNote}
                 onChange={(e) => setSenderNote(e.target.value)}
-                placeholder="Tulis pesan semangat atau tips belajar..."
-                className="pixel-input w-full bg-[#FFFDF9] px-3 py-2 text-xs text-[#3B261C] placeholder:text-[#8C583A]/60"
+                placeholder="Semangat belajar topik P1 ini bareng-bareng!"
+                className="pixel-input w-full px-2.5 py-1.5 text-xs"
               />
             </div>
           </form>

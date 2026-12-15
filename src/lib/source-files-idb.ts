@@ -34,6 +34,32 @@ export async function saveSourceBinaryToIdb(
   });
 }
 
+export async function getSourceBinaryFromIdb(
+  sourceId: string
+): Promise<{ name: string; type: string; blob: Blob } | null> {
+  if (typeof indexedDB === "undefined") return null;
+  const db = await openSourcesDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, "readonly");
+    const req = tx.objectStore(STORE_NAME).get(sourceId);
+    req.onsuccess = () => {
+      const val = req.result as
+        | { name?: string; type?: string; blob?: Blob }
+        | undefined;
+      if (val && val.blob instanceof Blob) {
+        resolve({
+          name: val.name ?? "source",
+          type: val.type || val.blob.type || "",
+          blob: val.blob,
+        });
+      } else {
+        resolve(null);
+      }
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
 export async function deleteSourceBinaryFromIdb(sourceId: string): Promise<void> {
   if (typeof indexedDB === "undefined") return;
   const db = await openSourcesDb();

@@ -1,140 +1,97 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React from "react";
 import Link from "next/link";
-import {
-  ALL_SUBMATERI,
-  CURRICULUM_PLAYLISTS,
-} from "@/lib/curriculum-153";
-import type { UserSubmateriProgressRow } from "@/lib/types";
-import { PixelIcon } from "./ui/PixelIcons";
+import { ArrowRight, MapPin } from "lucide-react";
+import { UTBK_SECTIONS } from "@/data/utbk2026Data";
+import { useUtbkTrackerStore } from "@/lib/useUtbkTrackerStore";
 import {
   PixelBadge,
-  PixelButton,
   PixelCard,
   PixelProgressBar,
 } from "./ui/PixelUI";
 
 export function StudyMapClient({
-  progressRows,
+  userId = "guest",
+  profileTargetDate = null,
 }: {
-  progressRows: UserSubmateriProgressRow[];
+  userId?: string;
+  profileTargetDate?: string | null;
 }) {
-  const statusMap = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const row of progressRows) {
-      map.set(row.submateri_id, row.status);
-    }
-    return map;
-  }, [progressRows]);
-
-  const totalSubmateri = ALL_SUBMATERI.length;
-  const totalMastered = ALL_SUBMATERI.filter((item) => {
-    const st = statusMap.get(item.id);
-    return st === "paham" || st === "cukup";
-  }).length;
+  const { analytics } = useUtbkTrackerStore(userId, profileTargetDate);
 
   return (
-    <div className="space-y-5">
-      <PixelCard
-        title="CAPY VILLAGE — UTBK DISTRICT MAP"
-        subtitle="Explore 4 study districts covering all 153 UTBK/SNBT submateri."
-        badge={
-          <PixelBadge tone="moss">
-            {totalMastered} / {totalSubmateri} SUBMATERI
-          </PixelBadge>
-        }
-      >
-        <div className="mb-5 border-2 border-[#d4be98] bg-[#faf3e6] p-3.5">
-          <PixelProgressBar
-            value={totalMastered}
-            max={totalSubmateri}
-            label="Total Village Mastery (Cukup Paham + Paham Banget)"
-            tone="moss"
-          />
-        </div>
-
-        {/* 4 Interactive Capy Village District Cards */}
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          {CURRICULUM_PLAYLISTS.map((district, idx) => {
-            const items = ALL_SUBMATERI.filter(
-              (s) => s.playlistId === district.id
-            );
-            const paham = items.filter(
-              (s) => statusMap.get(s.id) === "paham"
-            ).length;
-            const cukup = items.filter(
-              (s) => statusMap.get(s.id) === "cukup"
-            ).length;
-            const bingung = items.filter(
-              (s) => statusMap.get(s.id) === "bingung"
-            ).length;
-            const mastered = paham + cukup;
-
-            return (
-              <article
-                key={district.id}
-                className="flex flex-col justify-between border-3 border-[#3b261c] bg-[#faf3e6] p-4 shadow-[0_4px_0_0_#3b261c]"
-              >
-                <div>
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <span
-                        className="flex h-10 w-10 shrink-0 items-center justify-center border-2 border-[#3b261c] font-pixel text-xs text-[#fffdf9]"
-                        style={{ backgroundColor: district.accentHex }}
+    <PixelCard
+      title="PETA KURIKULUM BAGIAN A–H"
+      subtitle="Pilih distrik Bagian A–H untuk langsung membuka submateri dan playlist video di Bank Materi."
+      badge={
+        <PixelBadge tone="moss">
+          {analytics.totalStats.completed} / {analytics.totalStats.total} SELESAI
+        </PixelBadge>
+      }
+    >
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+        {UTBK_SECTIONS.map((sec) => {
+          const st = analytics.bySection[sec.code];
+          return (
+            <Link
+              key={sec.code}
+              href={`/materials?section=${sec.code}`}
+              className="rpg-subcard group min-w-0 flex flex-col justify-between gap-2.5 border border-[#5C4033]/50 bg-[#FFFDF9] p-3 transition-colors hover:border-[#3B2314] hover:bg-[#FAF3E6]"
+            >
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 border border-[#5C4033]/50 bg-[#2D1B10] px-2 py-0.5 font-pixel text-[10px] text-[#E9A825]">
+                    <MapPin className="h-3 w-3 shrink-0" />
+                    <span>BAGIAN {sec.code}</span>
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {sec.clusters.map((c) => (
+                      <PixelBadge
+                        key={c}
+                        tone={c === "TPS" ? "amber" : "moss"}
                       >
-                        D{idx + 1}
-                      </span>
-                      <div>
-                        <p className="font-pixel text-[8px] text-[#8c583a]">
-                          {district.districtName.toUpperCase()}
-                        </p>
-                        <h3 className="mt-0.5 text-base font-bold text-[#2a1810]">
-                          {district.name}
-                        </h3>
-                      </div>
-                    </div>
-
-                    <PixelBadge tone="amber">
-                      {items.length} SUBMATERI
-                    </PixelBadge>
-                  </div>
-
-                  <p className="mt-2.5 text-xs leading-relaxed text-[#5c3a21]">
-                    {district.tagline}
-                  </p>
-
-                  <div className="mt-3">
-                    <PixelProgressBar
-                      value={mastered}
-                      max={items.length}
-                      label={`${district.chapters.length} Bab · ${paham} Paham · ${cukup} Cukup · ${bingung} Bingung`}
-                      tone="moss"
-                    />
+                        {c}
+                      </PixelBadge>
+                    ))}
                   </div>
                 </div>
 
-                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#e3d2b4] pt-3">
-                  <div className="flex gap-1">
-                    {district.subtestTags.map((tag) => (
-                      <PixelBadge key={tag} tone="wood">
-                        {tag}
+                <h3 className="text-sm font-bold leading-snug break-words">
+                  {sec.title.replace(`Bagian ${sec.code}: `, "")}
+                </h3>
+                <p className="text-xs leading-relaxed text-[#6e4e37]">
+                  {sec.subtitle}
+                </p>
+              </div>
+
+              <div className="space-y-2.5 border-t border-[#5C4033]/35 pt-2.5">
+                <PixelProgressBar
+                  value={st.completed}
+                  max={st.total}
+                  label={`${st.pct}%`}
+                  tone={st.pct >= 75 ? "moss" : "amber"}
+                />
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap gap-1.5">
+                    {sec.subtests.map((sub) => (
+                      <PixelBadge key={sub} tone="wood">
+                        {sub}
                       </PixelBadge>
                     ))}
                   </div>
 
-                  <Link href={`/bank-materi?playlist=${district.id}`}>
-                    <PixelButton type="button" variant="primary" size="sm">
-                      <PixelIcon name="map" className="h-3.5 w-3.5" />
-                      <span>MASUK LOKASI</span>
-                    </PixelButton>
-                  </Link>
+                  <span className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 text-xs font-bold text-[#D97724] group-hover:underline">
+                    <span>Buka Materi</span>
+                    <ArrowRight className="h-3.5 w-3.5 shrink-0" />
+                  </span>
                 </div>
-              </article>
-            );
-          })}
-        </div>
-      </PixelCard>
-    </div>
+              </div>
+            </Link>
+          );
+        })}
+      </div>
+    </PixelCard>
   );
 }

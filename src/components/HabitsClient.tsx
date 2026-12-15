@@ -1,0 +1,1161 @@
+"use client";
+
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import {
+  BookOpen,
+  Check,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  Flame,
+  Languages,
+  Pause,
+  Play,
+  Plus,
+  RotateCcw,
+  Search,
+  Share2,
+  Sparkles,
+  Timer,
+  Trash2,
+  TrendingUp,
+} from "lucide-react";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { awardUserRewards } from "@/lib/progression";
+import {
+  BALON_HELIUM_POOL,
+  ENGLISH_BREAKFAST_SNIPPETS,
+  KBBI_BAKU_PAIRS,
+  countHabitCompletions,
+  getTodayIsoLocal,
+  type DailyHabitLogRow,
+  type UserVocabularyRow,
+} from "@/lib/phase3-data";
+import type { BurrowData } from "@/lib/types";
+import {
+  PixelBadge,
+  PixelButton,
+  PixelCard,
+  PixelProgressBar,
+  useToast,
+} from "./ui/PixelUI";
+import { PixelShareModal, type SubtestShareStat } from "./PixelShareModal";
+
+const TARGET_SOAL_STEPS = [
+  { stage: 1, count: 5, label: "Tahap 1: 5 Soal Pemanasan" },
+  { stage: 2, count: 10, label: "Tahap 2: 10 Soal Inti" },
+  { stage: 3, count: 20, label: "Tahap 3: 20 Soal Tuntas" },
+] as const;
+
+export function HabitsClient({
+  data,
+  initialLogs,
+  initialVocab,
+  schemaReady,
+  subtestStats,
+}: {
+  data: BurrowData;
+  initialLogs: DailyHabitLogRow[];
+  initialVocab: UserVocabularyRow[];
+  schemaReady: boolean;
+  subtestStats: SubtestShareStat[];
+}) {
+  const router = useRouter();
+  const { pushToast } = useToast();
+  const userId = data.profile.id;
+  const todayIso = useMemo(() => getTodayIsoLocal(), []);
+
+  const [logs, setLogs] = useState<DailyHabitLogRow[]>(initialLogs);
+  const [vocab, setVocab] = useState<UserVocabularyRow[]>(initialVocab);
+  const [dbReady, setDbReady] = useState(schemaReady);
+  const [shareOpen, setShareOpen] = useState(false);
+
+  const todayLog: DailyHabitLogRow = useMemo(() => {
+    const found = logs.find((l) => l.log_date === todayIso);
+    return (
+      found ?? {
+        user_id: userId,
+        log_date: todayIso,
+        study_minutes: 0,
+        obat_fokus_done: false,
+        english_breakfast_done: false,
+        balon_helium_done: false,
+        anak_tangga_stage: 0,
+        anak_tangga_done: false,
+      }
+    );
+  }, [logs, todayIso, userId]);
+
+  /* ---------------- 1. OBAT FOKUS TIMER ---------------- */
+  const [timerPresetMins, setTimerPresetMins] = useState<35 | 25 | 5>(35);
+  const [secondsLeft, setSecondsLeft] = useState(35 * 60);
+  const [running, setRunning] = useState(false);
+  const [warmupOfferContinue, setWarmupOfferContinue] = useState(false);
+  const [savingHabit, setSavingHabit] = useState<string | null>(null);
+  const finishTriggeredRef = useRef(false);
+
+  useEffect(() => {
+    if (!running) return;
+    const id = window.setInterval(() => {
+      setSecondsLeft((prev) => {
+        if (prev <= 1) {
+          window.clearInterval(id);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [running]);
+
+  useEffect(() => {
+    if (running && secondsLeft === 0 && !finishTriggeredRef.current) {
+      finishTriggeredRef.current = true;
+      setRunning(false);
+      if (timerPresetMins === 5) {
+        setWarmupOfferContinue(true);
+        pushToast("5 Menit Pemanasan selesai! Mau lanjut ke sesi inti?", "success");
+      } else {
+        void completeObatFokus(timerPresetMins);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [running, secondsLeft]);
+
+  function selectTimerPreset(mins: 35 | 25 | 5, autoStart = false) {
+    setRunning(autoStart);
+    setTimerPresetMins(mins);
+    setSecondsLeft(mins * 60);
+    setWarmupOfferContinue(false);
+    finishTriggeredRef.current = false;
+  }
+
+  function resetTimer() {
+    setRunning(false);
+    setSecondsLeft(timerPresetMins * 60);
+    setWarmupOfferContinue(false);
+    finishTriggeredRef.current = false;
+  }
+
+  /* ---------------- SHARED PERSISTENCE HELPERS ---------------- */
+  async function persistTodayLog(
+    patch: Partial<DailyHabitLogRow>,
+    reward?: { xp: number; coins: number; label: string }
+  ) {
+    const merged: DailyHabitLogRow = {
+      ...todayLog,
+      ...patch,
+      user_id: userId,
+      log_date: todayIso,
+    };
+
+    // Optimistic state update
+    setLogs((prev) => {
+      const exists = prev.some((l) => l.log_date === todayIso);
+      if (exists) {
+        return prev.map((l) => (l.log_date === todayIso ? merged : l));
+      }
+      return [merged, ...prev];
+    });
+
+    const supabase = createSupabaseBrowserClient();
+    if (dbReady) {
+      const { error } = await supabase.from("daily_habit_logs").upsert(
+        {
+          user_id: userId,
+          log_date: todayIso,
+          study_minutes: merged.study_minutes,
+          obat_fokus_done: merged.obat_fokus_done,
+          english_breakfast_done: merged.english_breakfast_done,
+          balon_helium_done: merged.balon_helium_done,
+          anak_tangga_stage: merged.anak_tangga_stage,
+          anak_tangga_done: merged.anak_tangga_done,
+        },
+        { onConflict: "user_id,log_date" }
+      );
+      if (error) {
+        setDbReady(false);
+        pushToast("Mode lokal aktif: jalankan supabase/phase3_migration.sql.", "info");
+      }
+    }
+
+    if (reward) {
+      const res = await awardUserRewards(supabase, userId, reward.xp, reward.coins);
+      // Increment streak once per calendar day when first habit completes
+      if (data.progression.last_study_date !== todayIso) {
+        await supabase
+          .from("user_progression")
+          .update({
+            streak: data.progression.streak + 1,
+            last_study_date: todayIso,
+          })
+          .eq("user_id", userId);
+      }
+      if (res.data) {
+        pushToast(
+          `${reward.label} selesai! +${reward.xp} XP & +${reward.coins} Koin${
+            res.data.leveledUp ? ` • NAIK KE LV.${res.data.level}!` : ""
+          }`,
+          "success"
+        );
+        router.refresh();
+      } else {
+        pushToast(`${reward.label} tercatat! (+${reward.xp} XP, +${reward.coins} Koin)`, "success");
+      }
+    }
+  }
+
+  async function completeObatFokus(minutesLogged: number) {
+    setSavingHabit("obat");
+    try {
+      const alreadyDone = todayLog.obat_fokus_done;
+      await persistTodayLog(
+        {
+          study_minutes: todayLog.study_minutes + Math.max(1, minutesLogged),
+          obat_fokus_done: true,
+        },
+        alreadyDone
+          ? undefined
+          : { xp: 35, coins: 15, label: "Sesi Fokus Capy" }
+      );
+      if (alreadyDone) {
+        pushToast(`+${minutesLogged} menit fokus ditambahkan ke catatan hari ini.`, "success");
+      }
+    } finally {
+      setSavingHabit(null);
+    }
+  }
+
+  /* ---------------- 2. LITERASI BAHASA INGGRIS (LBE) ---------------- */
+  const [snippetIdx, setSnippetIdx] = useState(() => {
+    const dayNum = new Date().getDate();
+    return dayNum % ENGLISH_BREAKFAST_SNIPPETS.length;
+  });
+  const snippet = ENGLISH_BREAKFAST_SNIPPETS[snippetIdx];
+  const [lbeChoice, setLbeChoice] = useState<number | null>(null);
+  const [showTranslation, setShowTranslation] = useState(false);
+  const [newWord, setNewWord] = useState("");
+  const [newMeaning, setNewMeaning] = useState("");
+  const [addingVocab, setAddingVocab] = useState(false);
+
+  /* ---------------- 3. KAMUS SAKU KATA BAKU KBBI ---------------- */
+  const kbbiStorageKey = `capytracker_kbbi_v1:${userId || "guest"}`;
+  const [kbbiSearch, setKbbiSearch] = useState("");
+  const [kbbiState, setKbbiState] = useState<
+    Record<string, { hafal: boolean; note: string }>
+  >({});
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(kbbiStorageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, { hafal: boolean; note: string }>;
+        if (parsed && typeof parsed === "object") {
+          setKbbiState(parsed);
+        }
+      }
+    } catch {
+      // Ignore malformed localStorage
+    }
+  }, [kbbiStorageKey]);
+
+  function updateKbbiEntry(id: string, patch: Partial<{ hafal: boolean; note: string }>) {
+    setKbbiState((prev) => {
+      const cur = prev[id] ?? { hafal: false, note: "" };
+      const next = { ...prev, [id]: { ...cur, ...patch } };
+      try {
+        window.localStorage.setItem(kbbiStorageKey, JSON.stringify(next));
+      } catch {
+        // Ignore quota
+      }
+      return next;
+    });
+  }
+
+  const filteredKbbiPairs = useMemo(() => {
+    const q = kbbiSearch.trim().toLowerCase();
+    if (!q) return KBBI_BAKU_PAIRS;
+    return KBBI_BAKU_PAIRS.filter(
+      (p) =>
+        p.baku.toLowerCase().includes(q) ||
+        p.tidakBaku.toLowerCase().includes(q) ||
+        p.arti.toLowerCase().includes(q)
+    );
+  }, [kbbiSearch]);
+
+  const kbbiHafalCount = useMemo(
+    () => KBBI_BAKU_PAIRS.filter((p) => kbbiState[p.id]?.hafal).length,
+    [kbbiState]
+  );
+
+  async function handleFinishEnglishBreakfast() {
+    if (lbeChoice === null) {
+      pushToast("Pilih jawaban bacaan LBE terlebih dahulu.", "info");
+      return;
+    }
+    setSavingHabit("english");
+    try {
+      const alreadyDone = todayLog.english_breakfast_done;
+      await persistTodayLog(
+        { english_breakfast_done: true },
+        alreadyDone ? undefined : { xp: 25, coins: 10, label: "Sarapan Literasi & KBBI" }
+      );
+    } finally {
+      setSavingHabit(null);
+    }
+  }
+
+  async function handleAddVocab(wordText: string, meaningText: string) {
+    const w = wordText.trim();
+    const m = meaningText.trim();
+    if (!w || !m) {
+      pushToast("Isi kata / istilah dan artinya.", "info");
+      return;
+    }
+    setAddingVocab(true);
+    try {
+      const supabase = createSupabaseBrowserClient();
+      if (dbReady) {
+        const { data: inserted, error } = await supabase
+          .from("user_vocabulary")
+          .insert({ user_id: userId, word: w, meaning: m, mastered: false })
+          .select("id, user_id, word, meaning, example_note, mastered, created_at")
+          .single<UserVocabularyRow>();
+        if (!error && inserted) {
+          setVocab((prev) => [inserted, ...prev]);
+          setNewWord("");
+          setNewMeaning("");
+          pushToast(`"${w}" tersimpan di Kamus Saku.`, "success");
+          return;
+        }
+      }
+      // Local fallback if migration not yet run
+      setVocab((prev) => [
+        {
+          id: `local-${Date.now()}`,
+          user_id: userId,
+          word: w,
+          meaning: m,
+          example_note: "",
+          mastered: false,
+          created_at: new Date().toISOString(),
+        },
+        ...prev,
+      ]);
+      setNewWord("");
+      setNewMeaning("");
+    } finally {
+      setAddingVocab(false);
+    }
+  }
+
+  async function handleToggleHafal(row: UserVocabularyRow) {
+    const nextVal = !row.mastered;
+    setVocab((prev) =>
+      prev.map((v) => (v.id === row.id ? { ...v, mastered: nextVal } : v))
+    );
+    if (dbReady && !row.id.startsWith("local-")) {
+      const supabase = createSupabaseBrowserClient();
+      await supabase
+        .from("user_vocabulary")
+        .update({ mastered: nextVal })
+        .eq("id", row.id)
+        .eq("user_id", userId);
+    }
+  }
+
+  async function handleDeleteVocab(id: string) {
+    setVocab((prev) => prev.filter((v) => v.id !== id));
+    if (dbReady && !id.startsWith("local-")) {
+      const supabase = createSupabaseBrowserClient();
+      await supabase
+        .from("user_vocabulary")
+        .delete()
+        .eq("id", id)
+        .eq("user_id", userId);
+    }
+  }
+
+  /* ---------------- 3. BALON HELIUM (3 PU/PK WARM-UP) ---------------- */
+  const dailyBalonQuestions = useMemo(() => {
+    const start = new Date().getDate() % (BALON_HELIUM_POOL.length - 2);
+    return BALON_HELIUM_POOL.slice(start, start + 3);
+  }, []);
+  const [balonAnswers, setBalonAnswers] = useState<Record<string, number>>({});
+  const [balonChecked, setBalonChecked] = useState(false);
+
+  const balonAllAnswered = dailyBalonQuestions.every(
+    (q) => balonAnswers[q.id] !== undefined
+  );
+  const balonCorrectCount = dailyBalonQuestions.filter(
+    (q) => balonAnswers[q.id] === q.correctIndex
+  ).length;
+
+  async function handleCompleteBalonHelium() {
+    if (!balonAllAnswered) {
+      pushToast("Jawab ke-3 soal pemanasan PU/PK terlebih dahulu.", "info");
+      return;
+    }
+    setBalonChecked(true);
+    setSavingHabit("balon");
+    try {
+      const alreadyDone = todayLog.balon_helium_done;
+      await persistTodayLog(
+        { balon_helium_done: true },
+        alreadyDone ? undefined : { xp: 25, coins: 10, label: "Pemanasan Logika" }
+      );
+    } finally {
+      setSavingHabit(null);
+    }
+  }
+
+  /* ---------------- 4. ANAK TANGGA (5 -> 10 -> 20 SOAL) ---------------- */
+  async function handleAdvanceAnakTangga(targetStage: number) {
+    if (targetStage <= todayLog.anak_tangga_stage) return;
+    setSavingHabit("tangga");
+    try {
+      const finishedAll = targetStage >= 3;
+      const alreadyDone = todayLog.anak_tangga_done;
+      await persistTodayLog(
+        {
+          anak_tangga_stage: targetStage,
+          anak_tangga_done: finishedAll || alreadyDone,
+        },
+        finishedAll && !alreadyDone
+          ? { xp: 30, coins: 15, label: "Target Soal Harian (20 Soal)" }
+          : undefined
+      );
+      if (!finishedAll) {
+        pushToast(`Tahap ${targetStage} Target Soal Harian tercatat! Lanjut ke tahap berikutnya.`, "info");
+      }
+    } finally {
+      setSavingHabit(null);
+    }
+  }
+
+  /* ---------------- 5. 30-DAY ACTIVITY HEATMAP ---------------- */
+  const heatmapDays = useMemo(() => {
+    const byDate = new Map(logs.map((l) => [l.log_date, l]));
+    const list: Array<{ dateIso: string; label: string; count: number; mins: number }> = [];
+    const now = new Date();
+    for (let i = 29; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+      const iso = getTodayIsoLocal(d);
+      const row = byDate.get(iso);
+      list.push({
+        dateIso: iso,
+        label: `${d.getDate()}/${d.getMonth() + 1}`,
+        count: countHabitCompletions(row),
+        mins: row?.study_minutes ?? 0,
+      });
+    }
+    return list;
+  }, [logs]);
+
+  const totalMinutes30d = useMemo(
+    () => heatmapDays.reduce((acc, d) => acc + d.mins, 0),
+    [heatmapDays]
+  );
+
+  const habitsDoneToday = countHabitCompletions(todayLog);
+  const mm = String(Math.floor(secondsLeft / 60)).padStart(2, "0");
+  const ss = String(secondsLeft % 60).padStart(2, "0");
+  const elapsedMins = Math.floor((timerPresetMins * 60 - secondsLeft) / 60);
+
+  return (
+    <div className="min-w-0 space-y-3.5 rpg-appear">
+      {/* Page Hero */}
+      <PixelCard
+        title="KEBIASAAN BELAJAR HARIAN"
+        subtitle="Bangun ritme konsisten UTBK 2026: Sesi Fokus Capy, Literasi Inggris (LBE), Kamus Saku KBBI, Pemanasan Logika, dan Target Soal."
+        badge={
+          <div className="flex flex-wrap items-center gap-2">
+            <PixelBadge tone="moss">{habitsDoneToday}/4 TUNTAS HARI INI</PixelBadge>
+            <PixelButton
+              type="button"
+              variant="primary"
+              size="sm"
+              onClick={() => setShareOpen(true)}
+            >
+              <Share2 className="h-3.5 w-3.5" />
+              Unduh Progres Pixel PNG
+            </PixelButton>
+          </div>
+        }
+      >
+        <div className="space-y-2.5">
+          {!dbReady && (
+            <div className="border-2 border-[#D97724] bg-[#FAF3E6] px-2.5 py-1.5 text-xs text-[#2D1B10]">
+              Tabel Fase 3 belum terdeteksi di Supabase. Jalankan{" "}
+              <code className="font-mono font-bold">supabase/phase3_migration.sql</code>{" "}
+              di SQL Editor agar progres tersimpan permanen.
+            </div>
+          )}
+          <PixelProgressBar
+            value={habitsDoneToday}
+            max={4}
+            label="Progres 4 Kebiasaan Harian"
+            tone="moss"
+          />
+        </div>
+      </PixelCard>
+
+      {/* Grid: Sesi Fokus Capy + Target Soal Harian */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+        {/* 1. SESI FOKUS CAPY */}
+        <PixelCard
+          title="1. SESI FOKUS CAPY"
+          subtitle="Timer 35m / 25m + opsi 5 Menit Pemanasan agar mudah mulai. Tuntas = +35 XP & +15 Koin."
+          badge={
+            todayLog.obat_fokus_done ? (
+              <PixelBadge tone="moss">SELESAI</PixelBadge>
+            ) : (
+              <PixelBadge tone="amber">+35 XP • +15c</PixelBadge>
+            )
+          }
+        >
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => selectTimerPreset(35)}
+                  className={`border-2 px-2 py-1 text-xs font-bold cursor-pointer ${
+                    timerPresetMins === 35
+                      ? "border-[#3B2314] bg-[#3A7D44] text-[#FFFDF9]"
+                      : "border-[#3B2314]/40 bg-[#FAF3E6] text-[#2D1B10]"
+                  }`}
+                >
+                  35 Menit
+                </button>
+                <button
+                  type="button"
+                  onClick={() => selectTimerPreset(25)}
+                  className={`border-2 px-2 py-1 text-xs font-bold cursor-pointer ${
+                    timerPresetMins === 25
+                      ? "border-[#3B2314] bg-[#D97724] text-[#FFFDF9]"
+                      : "border-[#3B2314]/40 bg-[#FAF3E6] text-[#2D1B10]"
+                  }`}
+                >
+                  25 Menit
+                </button>
+                <button
+                  type="button"
+                  onClick={() => selectTimerPreset(5, true)}
+                  className={`border-2 px-2 py-1 text-xs font-bold cursor-pointer ${
+                    timerPresetMins === 5
+                      ? "border-[#3B2314] bg-[#2D1B10] text-[#E9A825]"
+                      : "border-[#3A7D44]/60 bg-[#e7f6e9] text-[#173a1d]"
+                  }`}
+                >
+                  5 Menit Pemanasan
+                </button>
+              </div>
+              <span className="text-xs font-semibold text-[var(--ink-muted)]">
+                Hari ini: <strong>{todayLog.study_minutes} mnt</strong>
+              </span>
+            </div>
+
+            {warmupOfferContinue && (
+              <div className="border-2 border-[#3A7D44] bg-[#e7f6e9] p-2.5 text-xs text-[#173a1d] space-y-2">
+                <p className="font-bold">
+                  5 Menit Pemanasan berhasil! Kalau sudah mulai nyaman, lanjutkan sesi inti atau klaim sekarang:
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  <PixelButton
+                    type="button"
+                    size="sm"
+                    variant="moss"
+                    onClick={() => selectTimerPreset(25, true)}
+                  >
+                    Lanjut 25 Menit
+                  </PixelButton>
+                  <PixelButton
+                    type="button"
+                    size="sm"
+                    variant="primary"
+                    onClick={() => selectTimerPreset(35, true)}
+                  >
+                    Lanjut 35 Menit
+                  </PixelButton>
+                  <PixelButton
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    loading={savingHabit === "obat"}
+                    onClick={() => {
+                      setWarmupOfferContinue(false);
+                      void completeObatFokus(5);
+                    }}
+                  >
+                    Cukup 5m &amp; Klaim
+                  </PixelButton>
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-col items-center justify-center border-2 border-[#3B2314] bg-[#2D1B10] py-3.5 px-3 text-[#FFFDF9]">
+              <div className="flex items-center gap-2 text-[11px] text-[#E9A825] font-pixel mb-1">
+                <Timer className="h-3.5 w-3.5" />
+                <span>
+                  {running
+                    ? timerPresetMins === 5
+                      ? "PEMANASAN 5 MENIT"
+                      : "SEDANG FOKUS"
+                    : "SIAP MULAI"}
+                </span>
+              </div>
+              <div className="font-pixel text-2xl sm:text-3xl tracking-wider tabular-nums text-[#FFFDF9]">
+                {mm}:{ss}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <PixelButton
+                type="button"
+                variant={running ? "secondary" : "moss"}
+                size="sm"
+                onClick={() => {
+                  finishTriggeredRef.current = false;
+                  setWarmupOfferContinue(false);
+                  setRunning((r) => !r);
+                }}
+              >
+                {running ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                {running ? "Jeda" : "Mulai"}
+              </PixelButton>
+              <PixelButton type="button" variant="secondary" size="sm" onClick={resetTimer}>
+                <RotateCcw className="h-3.5 w-3.5" />
+                Reset
+              </PixelButton>
+              <PixelButton
+                type="button"
+                variant="primary"
+                size="sm"
+                loading={savingHabit === "obat"}
+                onClick={() => {
+                  setRunning(false);
+                  setWarmupOfferContinue(false);
+                  void completeObatFokus(elapsedMins >= 1 ? elapsedMins : timerPresetMins);
+                }}
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                Catat Selesai
+              </PixelButton>
+            </div>
+          </div>
+        </PixelCard>
+
+        {/* 5. TARGET SOAL HARIAN */}
+        <PixelCard
+          title="5. TARGET SOAL HARIAN"
+          subtitle="Bertahap 5 -> 10 -> 20 soal harian. Tuntas = +30 XP & +15 Koin."
+          badge={
+            todayLog.anak_tangga_done ? (
+              <PixelBadge tone="moss">SELESAI</PixelBadge>
+            ) : (
+              <PixelBadge tone="amber">+30 XP • +15c</PixelBadge>
+            )
+          }
+        >
+          <div className="space-y-2.5">
+            {TARGET_SOAL_STEPS.map((step) => {
+              const reached = todayLog.anak_tangga_stage >= step.stage;
+              const isNext = todayLog.anak_tangga_stage + 1 === step.stage;
+              return (
+                <div
+                  key={step.stage}
+                  className={`flex flex-wrap items-center justify-between gap-2 border-2 p-2.5 ${
+                    reached
+                      ? "border-[#3A7D44] bg-[#e7f6e9] text-[#173a1d]"
+                      : "rpg-subcard border-[#3B2314]/40 bg-[#FAF3E6]"
+                  }`}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className={`flex h-6 w-6 shrink-0 items-center justify-center border-2 font-pixel text-[9px] ${
+                        reached
+                          ? "border-[#3A7D44] bg-[#3A7D44] text-[#FFFDF9]"
+                          : "border-[#3B2314] bg-[#FFFDF9] text-[#2D1B10]"
+                      }`}
+                    >
+                      {reached ? <Check className="h-3.5 w-3.5" /> : step.count}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold truncate">{step.label}</p>
+                      <p className="text-[11px] opacity-80">
+                        {reached
+                          ? "Tercapai hari ini"
+                          : isNext
+                            ? "Target langkah berikutnya"
+                            : "Selesaikan tahap sebelumnya dulu"}
+                      </p>
+                    </div>
+                  </div>
+                  <PixelButton
+                    type="button"
+                    size="sm"
+                    variant={reached ? "secondary" : "moss"}
+                    disabled={reached || (!isNext && step.stage > todayLog.anak_tangga_stage + 1)}
+                    loading={savingHabit === "tangga" && isNext}
+                    onClick={() => void handleAdvanceAnakTangga(step.stage)}
+                  >
+                    {reached ? "Tuntas" : `Tandai ${step.count} Soal`}
+                  </PixelButton>
+                </div>
+              );
+            })}
+            <div className="flex items-center gap-2 text-xs text-[var(--ink-muted)] pt-0.5">
+              <TrendingUp className="h-3.5 w-3.5 text-[#3A7D44]" />
+              <span>Total target bertahap hari ini: 5 + 10 + 20 = 35 soal terstruktur.</span>
+            </div>
+          </div>
+        </PixelCard>
+      </div>
+
+      {/* 2. LITERASI BAHASA INGGRIS (LBE) — SEPARATE CARD */}
+      <PixelCard
+        title="2. LITERASI BAHASA INGGRIS (LBE)"
+        subtitle="Bacaan akademik harian + Bank Kosakata Inggris pribadi. Uji pemahamanmu dulu sebelum membuka terjemahan!"
+        badge={
+          todayLog.english_breakfast_done ? (
+            <PixelBadge tone="moss">SELESAI</PixelBadge>
+          ) : (
+            <PixelBadge tone="amber">+25 XP • +10c</PixelBadge>
+          )
+        }
+      >
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+          {/* Left: LBE Passage + Translation Toggle */}
+          <div className="min-w-0 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#3A7D44]">
+                <BookOpen className="h-3.5 w-3.5 shrink-0" />
+                <span>{snippet.title}</span>
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowTranslation((v) => !v)}
+                  aria-pressed={showTranslation}
+                  className={`inline-flex items-center gap-1 border px-2 py-0.5 text-[11px] font-bold cursor-pointer ${
+                    showTranslation
+                      ? "border-[#3B2314] bg-[#D97724] text-[#FFFDF9]"
+                      : "border-[#3B2314]/40 bg-[#FAF3E6] text-[#2D1B10]"
+                  }`}
+                >
+                  {showTranslation ? (
+                    <EyeOff className="h-3 w-3 shrink-0" />
+                  ) : (
+                    <Eye className="h-3 w-3 shrink-0" />
+                  )}
+                  <span>
+                    {showTranslation ? "Sembunyikan Terjemahan" : "Tampilkan Terjemahan"}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSnippetIdx((i) => (i + 1) % ENGLISH_BREAKFAST_SNIPPETS.length);
+                    setLbeChoice(null);
+                  }}
+                  className="border border-[#3B2314]/40 bg-[#FAF3E6] px-2 py-0.5 text-[11px] font-bold text-[#2D1B10] cursor-pointer hover:border-[#3B2314]"
+                >
+                  Ganti Bacaan
+                </button>
+              </div>
+            </div>
+
+            <blockquote className="reading-passage rpg-subcard border border-[#5C4033]/40 bg-[#FAF3E6] p-2.5 text-xs leading-relaxed">
+              {snippet.passage}
+            </blockquote>
+
+            {showTranslation && (
+              <div className="reading-passage border border-[#3A7D44]/60 bg-[#e7f6e9] p-2.5 text-xs leading-relaxed text-[#173a1d]">
+                <span className="block font-pixel text-[8px] text-[#23572b] mb-1">
+                  TERJEMAHAN INDONESIA:
+                </span>
+                {snippet.translation}
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <p className="text-xs font-bold">{snippet.question}</p>
+              <div className="space-y-1">
+                {snippet.options.map((opt, idx) => {
+                  const selected = lbeChoice === idx;
+                  const showResult = lbeChoice !== null;
+                  const isCorrect = idx === snippet.correctIndex;
+                  return (
+                    <button
+                      key={opt}
+                      type="button"
+                      onClick={() => setLbeChoice(idx)}
+                      className={`w-full text-left border px-2.5 py-1.5 text-xs font-semibold cursor-pointer transition-colors ${
+                        showResult && isCorrect
+                          ? "border-[#3A7D44] bg-[#e7f6e9] text-[#173a1d]"
+                          : selected
+                            ? "border-[#D97724] bg-[#fde8d7] text-[#2D1B10]"
+                            : "rpg-subcard border-[#3B2314]/35 bg-[#FFFDF9]"
+                      }`}
+                    >
+                      {String.fromCharCode(65 + idx)}. {opt}
+                    </button>
+                  );
+                })}
+              </div>
+              {lbeChoice !== null && (
+                <p className="reading-passage border border-[#3A7D44] bg-[#e7f6e9] p-2 text-xs text-[#173a1d]">
+                  {snippet.explanation}
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+              <PixelButton
+                type="button"
+                variant="moss"
+                size="sm"
+                loading={savingHabit === "english"}
+                onClick={() => void handleFinishEnglishBreakfast()}
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                {todayLog.english_breakfast_done
+                  ? "Sudah Tuntas Hari Ini"
+                  : "Klaim Literasi Inggris"}
+              </PixelButton>
+
+              <div className="flex flex-wrap gap-1">
+                {snippet.featuredVocab.map((fv) => (
+                  <button
+                    key={fv.word}
+                    type="button"
+                    onClick={() => void handleAddVocab(fv.word, fv.meaning)}
+                    className="inline-flex items-center gap-1 border border-[#3B2314]/40 bg-[#FAF3E6] px-1.5 py-0.5 text-[11px] font-bold text-[#2D1B10] cursor-pointer hover:border-[#3A7D44]"
+                  >
+                    <Plus className="h-3 w-3 text-[#3A7D44]" />
+                    {fv.word}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Right: Bank Kosakata Inggris Pribadi */}
+          <div className="min-w-0 space-y-2.5 border-t lg:border-t-0 lg:border-l border-[#5C4033]/35 pt-3 lg:pt-0 lg:pl-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-pixel text-[10px]">BANK KOSAKATA INGGRIS PRIBADI</h3>
+              <PixelBadge tone="sky">
+                {vocab.filter((v) => v.mastered).length}/{vocab.length} HAFAL
+              </PixelBadge>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleAddVocab(newWord, newMeaning);
+              }}
+              className="grid grid-cols-1 sm:grid-cols-2 gap-2"
+            >
+              <input
+                type="text"
+                value={newWord}
+                onChange={(e) => setNewWord(e.target.value)}
+                placeholder="Kosakata Inggris (mis. mitigate)"
+                className="pixel-input px-2.5 py-1.5 text-xs"
+              />
+              <input
+                type="text"
+                value={newMeaning}
+                onChange={(e) => setNewMeaning(e.target.value)}
+                placeholder="Arti bahasa Indonesia"
+                className="pixel-input px-2.5 py-1.5 text-xs"
+              />
+              <PixelButton
+                type="submit"
+                variant="primary"
+                size="sm"
+                loading={addingVocab}
+                className="sm:col-span-2"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Simpan Kosakata Inggris
+              </PixelButton>
+            </form>
+
+            <div className="max-h-64 overflow-y-auto space-y-1.5 pr-1">
+              {vocab.length === 0 ? (
+                <p className="text-xs text-[var(--ink-muted)] py-4 text-center">
+                  Belum ada kosakata tersimpan. Klik + pada kata di bacaan LBE atau ketik manual.
+                </p>
+              ) : (
+                vocab.map((item) => (
+                  <div
+                    key={item.id}
+                    className={`flex items-center justify-between gap-2 border px-2.5 py-1.5 text-xs ${
+                      item.mastered
+                        ? "border-[#3A7D44] bg-[#e7f6e9] text-[#173a1d]"
+                        : "rpg-subcard border-[#3B2314]/35 bg-[#FAF3E6]"
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="font-bold truncate">{item.word}</p>
+                      <p className="text-[11px] opacity-85 truncate">
+                        {showTranslation
+                          ? item.meaning
+                          : "Terjemahan disembunyikan (klik Tampilkan Terjemahan)"}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleHafal(item)}
+                        className={`border px-2 py-0.5 text-[10px] font-bold cursor-pointer ${
+                          item.mastered
+                            ? "border-[#3A7D44] bg-[#3A7D44] text-[#FFFDF9]"
+                            : "border-[#3B2314] bg-[#FFFDF9] text-[#2D1B10]"
+                        }`}
+                      >
+                        {item.mastered ? "Hafal" : "Belum"}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Hapus ${item.word}`}
+                        onClick={() => void handleDeleteVocab(item.id)}
+                        className="p-1 text-[#c84b31] hover:opacity-80 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      </PixelCard>
+
+      {/* 3. KAMUS SAKU KATA BAKU KBBI (PBM & LBI) — SEPARATE CARD */}
+      <PixelCard
+        title="3. KAMUS SAKU KATA BAKU KBBI (PBM & LBI)"
+        subtitle="Panduan EYD V / KBBI untuk soal PBM & LBI. Cari pasangan kata baku, tandai Hafal, dan simpan catatan pribadimu."
+        badge={
+          <PixelBadge tone="moss">
+            <Languages className="h-3 w-3" />
+            {kbbiHafalCount}/{KBBI_BAKU_PAIRS.length} HAFAL
+          </PixelBadge>
+        }
+      >
+        <div className="space-y-2.5">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[#8c583a]" />
+            <input
+              type="text"
+              value={kbbiSearch}
+              onChange={(e) => setKbbiSearch(e.target.value)}
+              placeholder="Cari kata baku, tidak baku, atau artinya (mis. risiko, sistem, hakikat)..."
+              aria-label="Cari kata baku KBBI"
+              className="pixel-input w-full pl-8 pr-3 py-1.5 text-xs"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {filteredKbbiPairs.map((pair) => {
+              const entry = kbbiState[pair.id] ?? { hafal: false, note: "" };
+              return (
+                <div
+                  key={pair.id}
+                  className={`border p-2.5 space-y-1.5 ${
+                    entry.hafal
+                      ? "border-[#3A7D44] bg-[#e7f6e9] text-[#173a1d]"
+                      : "rpg-subcard border-[#5C4033]/40 bg-[#FAF3E6]"
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold">
+                        <span className="text-[#3A7D44]">{pair.baku}</span>{" "}
+                        <span className="text-[10px] font-normal opacity-75">vs</span>{" "}
+                        <span className="line-through text-[#c84b31]">{pair.tidakBaku}</span>
+                      </p>
+                      <p className="text-[11px] opacity-80 leading-snug">{pair.arti}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => updateKbbiEntry(pair.id, { hafal: !entry.hafal })}
+                      className={`shrink-0 border px-2 py-0.5 text-[10px] font-bold cursor-pointer ${
+                        entry.hafal
+                          ? "border-[#3A7D44] bg-[#3A7D44] text-[#FFFDF9]"
+                          : "border-[#3B2314]/50 bg-[#FFFDF9] text-[#2D1B10]"
+                      }`}
+                    >
+                      {entry.hafal ? "Hafal" : "Tandai Hafal"}
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    value={entry.note}
+                    onChange={(e) => updateKbbiEntry(pair.id, { note: e.target.value })}
+                    placeholder="Catatan pribadi KBBI (mis. jebakan soal PBM)..."
+                    aria-label={`Catatan KBBI untuk ${pair.baku}`}
+                    className="pixel-input w-full px-2 py-1 text-[11px]"
+                  />
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </PixelCard>
+
+      {/* 4. PEMANASAN LOGIKA (3 QUICK PU/PK WARM-UP) */}
+      <PixelCard
+        title="4. PEMANASAN LOGIKA (PU & PK)"
+        subtitle="3 soal cepat pemanasan otak sebelum belajar inti. Tuntas = +25 XP & +10 Koin."
+        badge={
+          todayLog.balon_helium_done ? (
+            <PixelBadge tone="moss">SELESAI</PixelBadge>
+          ) : (
+            <PixelBadge tone="amber">+25 XP • +10c</PixelBadge>
+          )
+        }
+      >
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+            {dailyBalonQuestions.map((q, qIdx) => {
+              const picked = balonAnswers[q.id];
+              return (
+                <div
+                  key={q.id}
+                  className="rpg-subcard border-2 border-[#3B2314]/45 bg-[#FAF3E6] p-2.5 flex flex-col justify-between gap-2.5"
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <PixelBadge tone={q.subtest === "PU" ? "sky" : "amber"}>
+                        SOAL {qIdx + 1} • {q.subtest}
+                      </PixelBadge>
+                    </div>
+                    <p className="text-xs leading-relaxed font-semibold">{q.prompt}</p>
+                    <div className="space-y-1">
+                      {q.options.map((opt, oIdx) => {
+                        const isPicked = picked === oIdx;
+                        const isCorrect = oIdx === q.correctIndex;
+                        return (
+                          <button
+                            key={opt}
+                            type="button"
+                            onClick={() =>
+                              setBalonAnswers((prev) => ({ ...prev, [q.id]: oIdx }))
+                            }
+                            className={`w-full text-left border-2 px-2 py-1 text-[11px] font-semibold cursor-pointer ${
+                              balonChecked && isCorrect
+                                ? "border-[#3A7D44] bg-[#e7f6e9] text-[#173a1d]"
+                                : balonChecked && isPicked && !isCorrect
+                                  ? "border-[#c84b31] bg-[#fde8e3] text-[#5e1b0d]"
+                                  : isPicked
+                                    ? "border-[#D97724] bg-[#fde8d7] text-[#2D1B10]"
+                                    : "border-[#3B2314]/30 bg-[#FFFDF9] text-[#2D1B10]"
+                            }`}
+                          >
+                            {String.fromCharCode(65 + oIdx)}. {opt}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  {balonChecked && (
+                    <p className="border-t border-[#d9c196] pt-1.5 text-[11px] text-[#5c3a21]">
+                      {q.explanation}
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <PixelButton
+              type="button"
+              variant="moss"
+              size="sm"
+              loading={savingHabit === "balon"}
+              onClick={() => void handleCompleteBalonHelium()}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              Periksa &amp; Klaim Pemanasan
+            </PixelButton>
+            {balonChecked && (
+              <span className="text-xs font-bold text-[#3A7D44]">
+                Skor Pemanasan: {balonCorrectCount}/3 benar
+              </span>
+            )}
+          </div>
+        </div>
+      </PixelCard>
+
+      {/* 5. 30-DAY ACTIVITY HEATMAP */}
+      <PixelCard
+        title="PETA AKTIVITAS 30 HARI TERAKHIR"
+        subtitle={`Total ${totalMinutes30d} menit fokus dalam 30 hari terakhir.`}
+        badge={
+          <PixelBadge tone="amber">
+            <Flame className="h-3 w-3" />
+            {data.progression.streak} HARI BERUNTUN
+          </PixelBadge>
+        }
+      >
+        <div className="space-y-3">
+          <div className="grid grid-cols-6 sm:grid-cols-10 gap-1.5">
+            {heatmapDays.map((cell) => {
+              const tone =
+                cell.count >= 4
+                  ? "bg-[#23572b] text-[#FFFDF9] border-[#173a1d]"
+                  : cell.count === 3
+                    ? "bg-[#3A7D44] text-[#FFFDF9] border-[#23572b]"
+                    : cell.count === 2
+                      ? "bg-[#72b07a] text-[#173a1d] border-[#3A7D44]"
+                      : cell.count === 1 || cell.mins > 0
+                        ? "bg-[#c7e6cb] text-[#173a1d] border-[#72b07a]"
+                        : "rpg-subcard bg-[#FAF3E6] text-[#6e4e37] border-[#3B2314]/30";
+              return (
+                <div
+                  key={cell.dateIso}
+                  title={`${cell.dateIso}: ${cell.count}/4 kebiasaan, ${cell.mins} menit`}
+                  className={`border-2 p-1.5 text-center ${tone}`}
+                >
+                  <div className="font-pixel text-[8px] leading-tight">{cell.label}</div>
+                  <div className="mt-1 text-[10px] font-bold">{cell.count}/4</div>
+                </div>
+              );
+            })}
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6e4e37]">
+            <span>Intensitas hijau menunjukkan jumlah kebiasaan harian yang tuntas (0–4).</span>
+            <button
+              type="button"
+              onClick={() => setShareOpen(true)}
+              className="font-bold text-[#D97724] underline cursor-pointer"
+            >
+              Bagikan kartu progres pixel PNG
+            </button>
+          </div>
+        </div>
+      </PixelCard>
+
+      <PixelShareModal
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+        studentName={data.profile.preferred_study_name?.trim() || data.profile.display_name}
+        capyName={data.capybara.capybara_name}
+        streak={data.progression.streak}
+        level={data.progression.level}
+        totalMinutes30d={totalMinutes30d}
+        habitsDoneToday={habitsDoneToday}
+        fur={data.capybara.equipped_fur}
+        accessory={data.capybara.equipped_accessory}
+        outfit={data.capybara.equipped_outfit}
+        subtestStats={subtestStats}
+      />
+    </div>
+  );
+}

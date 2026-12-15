@@ -4,6 +4,11 @@ import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import {
+  WALLPAPER_THEMES,
+  useComfortPrefs,
+  useThemeMode,
+} from "@/lib/useUtbkTrackerStore";
+import {
   UTBK_SUBJECTS,
   formatUtbkCountdown,
   type BurrowData,
@@ -21,6 +26,8 @@ const DAILY_PRESETS = [30, 60, 90, 120, 180];
 export function SettingsForm({ data }: { data: BurrowData }) {
   const router = useRouter();
   const { pushToast } = useToast();
+  const { wallpaper, setWallpaper } = useThemeMode();
+  const { prefs, updateComfort } = useComfortPrefs();
   const { profile, capybara, email } = data;
 
   const [displayName, setDisplayName] = useState(profile.display_name);
@@ -133,7 +140,93 @@ export function SettingsForm({ data }: { data: BurrowData }) {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
+      <PixelCard
+        title="TEMA WALLPAPER"
+        subtitle="Pilih suasana latar pixel-art favoritmu (tersimpan otomatis di perangkat ini)."
+        badge={<PixelBadge tone="amber">5 TEMA</PixelBadge>}
+      >
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+          {WALLPAPER_THEMES.map((wp) => {
+            const active = wallpaper === wp.id;
+            return (
+              <button
+                key={wp.id}
+                type="button"
+                onClick={() => {
+                  setWallpaper(wp.id);
+                  pushToast(`Wallpaper diubah ke ${wp.label}.`, "info");
+                }}
+                aria-pressed={active}
+                className={`flex flex-col items-start gap-2 border-2 p-2.5 text-left cursor-pointer transition-colors ${
+                  active
+                    ? "border-[#D97724] bg-[#D97724] text-[#FFFDF9]"
+                    : "rpg-subcard border-[#5C4033]/50 bg-[#FAF3E6] text-[#2D1B10] hover:border-[#3B2314]"
+                }`}
+              >
+                <div
+                  className="h-9 w-full border-2 border-[#3B2314]"
+                  style={{
+                    backgroundColor: wp.swatch,
+                    backgroundImage:
+                      wp.id === "krem"
+                        ? `radial-gradient(${wp.dotSwatch} 1.5px, transparent 1.5px)`
+                        : `linear-gradient(to right, ${wp.dotSwatch} 1px, transparent 1px), linear-gradient(to bottom, ${wp.dotSwatch} 1px, transparent 1px)`,
+                    backgroundSize: "10px 10px",
+                  }}
+                />
+                <div className="min-w-0 w-full">
+                  <p className="text-xs font-bold truncate">{wp.label}</p>
+                  <p className="text-[10px] opacity-80">{wp.swatch}</p>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-2 border-t border-[#5C4033]/35 pt-3">
+          {[
+            {
+              key: "readingComfort" as const,
+              title: "Spasi Baca Lega",
+              desc: "Perlebar spasi baris teks bacaan panjang.",
+            },
+            {
+              key: "focusMode" as const,
+              title: "Mode Fokus Tenang",
+              desc: "Sembunyikan XP, koin & kartu non-inti.",
+            },
+            {
+              key: "reducedMotion" as const,
+              title: "Kurangi Animasi",
+              desc: "Matikan efek goyang & konfeti layar.",
+            },
+          ].map((item) => {
+            const on = prefs[item.key];
+            return (
+              <button
+                key={item.key}
+                type="button"
+                role="switch"
+                aria-checked={on}
+                onClick={() => updateComfort({ [item.key]: !on })}
+                className={`border-2 p-2.5 text-left cursor-pointer transition-colors ${
+                  on
+                    ? "border-[#3A7D44] bg-[#e7f6e9] text-[#173a1d]"
+                    : "rpg-subcard border-[#5C4033]/40 bg-[#FAF3E6] text-[#2D1B10]"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold">{item.title}</span>
+                  <span className="font-pixel text-[8px]">{on ? "ON" : "OFF"}</span>
+                </div>
+                <p className="mt-1 text-[11px] opacity-80">{item.desc}</p>
+              </button>
+            );
+          })}
+        </div>
+      </PixelCard>
+
       <PixelCard
         title="PROFILE & STUDY PREFERENCES"
         subtitle="Changes are isolated to your account via Supabase Row Level Security."

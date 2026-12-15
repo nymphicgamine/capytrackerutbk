@@ -23,18 +23,18 @@ export interface PixelButtonProps
 }
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
-  primary: "bg-[#d97724] text-[#fffdf7] hover:bg-[#e5832d]",
-  secondary: "bg-[#fdf3dc] text-[#2a1810] hover:bg-[#fff9eb]",
-  moss: "bg-[#4e8b57] text-[#fffdf7] hover:bg-[#599b63]",
-  danger: "bg-[#c84b31] text-[#fffdf7] hover:bg-[#d6573c]",
+  primary: "bg-[#D97724] text-[#FFFDF9] hover:bg-[#e5832d]",
+  secondary: "bg-[#FAF3E6] text-[#2D1B10] hover:bg-[#FFFDF9] rpg-subcard",
+  moss: "bg-[#3A7D44] text-[#FFFDF9] hover:bg-[#468f51]",
+  danger: "bg-[#c84b31] text-[#FFFDF9] hover:bg-[#d6573c]",
   ghost:
-    "bg-transparent text-[#2a1810] border-transparent shadow-none hover:bg-[#eedbb7]",
+    "bg-transparent text-current border-transparent shadow-none hover:bg-[#eedbb7]/40",
 };
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
-  sm: "px-3 py-1.5 text-xs",
-  md: "px-4 py-2.5 text-sm",
-  lg: "px-6 py-3 text-base",
+  sm: "px-2.5 py-1 text-xs",
+  md: "px-3.5 py-2 text-xs sm:text-sm",
+  lg: "px-5 py-2.5 text-sm sm:text-base",
 };
 
 export function PixelButton({
@@ -92,26 +92,26 @@ export function PixelCard({
 }: PixelCardProps) {
   const boxClass = variant === "dark" ? "pixel-box-dark" : "pixel-box";
   return (
-    <section className={`${boxClass} p-4 sm:p-6 ${className}`}>
+    <section className={`${boxClass} min-w-0 p-3 space-y-2.5 ${className}`}>
       {(title || badge) && (
-        <header className="mb-4 flex flex-wrap items-start justify-between gap-2 border-b-2 border-[#d9c196] pb-3">
-          <div>
+        <header className="flex flex-wrap items-start justify-between gap-2 border-b border-[#5C4033]/35 pb-2.5">
+          <div className="min-w-0 flex-1">
             {title && (
-              <h2 className="font-pixel text-xs sm:text-sm leading-relaxed">
+              <h2 className="font-pixel text-[11px] sm:text-xs leading-relaxed break-words">
                 {title}
               </h2>
             )}
             {subtitle && (
               <p
-                className={`mt-1 text-xs sm:text-sm ${
-                  variant === "dark" ? "text-[#f3dfb9]" : "text-[#6e4e37]"
+                className={`mt-0.5 text-xs ${
+                  variant === "dark" ? "text-[#f3dfb9]" : "text-[var(--ink-muted)]"
                 }`}
               >
                 {subtitle}
               </p>
             )}
           </div>
-          {badge && <div>{badge}</div>}
+          {badge && <div className="shrink-0">{badge}</div>}
         </header>
       )}
       {children}
@@ -138,7 +138,7 @@ export function PixelBadge({
   };
   return (
     <span
-      className={`inline-flex items-center gap-1 border-2 px-2 py-0.5 font-pixel text-[10px] leading-tight ${tones[tone]}`}
+      className={`inline-flex items-center gap-1 whitespace-nowrap shrink-0 border-2 px-1.5 py-0.5 font-pixel text-[9px] leading-tight ${tones[tone]}`}
     >
       {children}
     </span>
@@ -227,25 +227,25 @@ export function PixelModal({
       onClick={onClose}
     >
       <div
-        className="pixel-box w-full max-w-md p-5 sm:p-6"
+        className="pixel-box w-full max-w-md p-4 sm:p-5"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="mb-4 flex items-center justify-between border-b-2 border-[#d9c196] pb-3">
-          <h3 className="font-pixel text-xs sm:text-sm text-[#2a1810]">
+        <div className="mb-3 flex items-center justify-between gap-2 border-b-2 border-[#d9c196] pb-2.5">
+          <h3 className="font-pixel text-[11px] sm:text-xs text-[var(--ink-primary)]">
             {title}
           </h3>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="border-2 border-[#3b2314] bg-[#fdf3dc] px-2 py-0.5 font-pixel text-xs hover:bg-[#f6d089] cursor-pointer"
+            className="border-2 border-[#3b2314] bg-[#fdf3dc] px-2 py-0.5 font-pixel text-[10px] text-[#2a1810] hover:bg-[#f6d089] cursor-pointer"
           >
             X
           </button>
         </div>
-        <div className="text-sm text-[#2a1810]">{children}</div>
+        <div className="text-xs sm:text-sm text-[var(--ink-primary)]">{children}</div>
         {footer && (
-          <div className="mt-5 flex flex-wrap justify-end gap-2 border-t-2 border-[#d9c196] pt-4">
+          <div className="mt-4 flex flex-wrap justify-end gap-2 border-t-2 border-[#d9c196] pt-3">
             {footer}
           </div>
         )}
@@ -305,15 +305,15 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       {children}
       <div
         aria-live="polite"
-        className="fixed bottom-4 right-4 z-50 flex max-w-sm flex-col gap-2"
+        className="fixed bottom-3 right-3 left-3 sm:left-auto z-50 flex sm:max-w-sm flex-col gap-2 pointer-events-none"
       >
         {toasts.map((t) => (
           <div
             key={t.id}
-            className={`flex items-start justify-between gap-3 border-3 px-4 py-3 shadow-[0_4px_0_0_#3b2314] ${toneStyles[t.tone]}`}
+            className={`rpg-appear pointer-events-auto flex items-start justify-between gap-2.5 border-2 px-3 py-2.5 shadow-[0_3px_0_0_#3b2314] ${toneStyles[t.tone]}`}
           >
-            <p className="text-xs sm:text-sm font-semibold">
-              <span className="mr-2 font-pixel text-[10px]">
+            <p className="min-w-0 flex-1 text-xs sm:text-sm font-semibold break-words">
+              <span className="mr-1.5 inline-block border border-current px-1 py-0.5 font-pixel text-[9px]">
                 {tonePrefixes[t.tone]}
               </span>
               {t.message}
@@ -321,8 +321,8 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={() => dismiss(t.id)}
-              aria-label="Dismiss notification"
-              className="font-pixel text-[10px] opacity-75 hover:opacity-100 cursor-pointer"
+              aria-label="Tutup notifikasi"
+              className="shrink-0 font-pixel text-[10px] opacity-75 hover:opacity-100 cursor-pointer"
             >
               X
             </button>

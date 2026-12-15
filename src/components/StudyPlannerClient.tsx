@@ -1,683 +1,1038 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import {
+  BookOpen,
+  CalendarDays,
+  CheckSquare,
+  Clock,
+  Coffee,
+  FastForward,
+  Feather,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  Square,
+  Zap,
+} from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { CURRICULUM_PLAYLISTS, type PlaylistId } from "@/lib/curriculum-153";
+import {
+  UTBK_2026_SUBMATERI,
+  UTBK_SECTIONS,
+  type SectionCode,
+  type SubmateriItem,
+} from "@/data/utbk2026Data";
 import {
   DAYS_OF_WEEK,
   DEFAULT_PLANNER_CONFIG,
   fallbackAdjustSchedule,
   generateSevenDayPlan,
   groupSessionsIntoSevenDays,
-  pickReplacementSubmateri,
+  makeDayLight15m,
+  pullExtraTopicToDay,
+  shiftDayToRecharge,
+  skipSessionAndPullNext,
   type DayName,
-  type FeedbackPreview,
   type PlannedSession,
   type PlannerConfig,
 } from "@/lib/planner";
-import { CURRICULUM_PLAYLISTS, type PlaylistId } from "@/lib/curriculum-153";
-import type { UnderstandingLevel } from "@/lib/types";
-import { PixelIcon, type PixelIconName } from "./ui/PixelIcons";
-import { PixelBadge, PixelButton, PixelCard, useToast } from "./ui/PixelUI";
+import {
+  PixelBadge,
+  PixelButton,
+  PixelCard,
+  PixelModal,
+  PixelProgressBar,
+  useToast,
+} from "./ui/PixelUI";
 
-interface QuickMoodChip {
-  id: string;
-  label: string;
-  prompt: string;
-  icon: PixelIconName;
+function getMondayOfCurrentWeek(ref: Date = new Date()): Date {
+  const d = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate());
+  const jsDay = d.getDay(); // 0=Sun, 1=Mon, ...
+  const diffToMon = jsDay === 0 ? -6 : 1 - jsDay;
+  d.setDate(d.getDate() + diffToMon);
+  return d;
 }
 
-const QUICK_MOOD_CHIPS: QuickMoodChip[] = [
-  {
-    id: "mager-today",
-    label: "Lagi Capek / Mager (Ringankan Hari Ini)",
-    prompt: "hari ini lagi capek dan mager banget, ringankan jadi 1 sesi santai 25 menit aja",
-    icon: "tea",
-  },
-  {
-    id: "weak-subtest",
-    label: "Ngebut Subtes Lemah Minggu Ini",
-    prompt: "minggu ini mau ngebut fokus ke subtes paling lemah aku",
-    icon: "flame",
-  },
-  {
-    id: "weekend-off",
-    label: "Liburkan Akhir Pekan",
-    prompt: "liburkan akhir pekan sabtu minggu kosongin buat istirahat",
-    icon: "leaf",
-  },
-  {
-    id: "chill-mode",
-    label: "Mode Santai (1 Sesi/Hari)",
-    prompt: "mode santai aja 1 sesi per hari biar gak burnout",
-    icon: "burrow",
-  },
-];
+function toLocalIso(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function sectionToPlaylistId(section: SectionCode): PlaylistId {
+  if (section === "C" || section === "D") return "logika-dasar";
+  if (section === "E") return "bhs-indonesia-dasar";
+  if (section === "F") return "bahasa-inggris";
+  return "matematika-dasar";
+}
 
 export function StudyPlannerClient({
   userId,
-  initialConfig,
-  initialSessions,
-  statusBySubmateriId,
-  schemaReady,
 }: {
   userId: string;
-  initialConfig: PlannerConfig;
-  initialSessions: PlannedSession[];
-  statusBySubmateriId: Record<string, UnderstandingLevel>;
-  schemaReady: boolean;
+  profileTargetDate?: string | null;
 }) {
   const { pushToast } = useToast();
+  const storageKey = `capytracker_weekly_plan_v1:${userId || "guest"}`;
+  const mondayBase = useMemo(() => getMondayOfCurrentWeek(), []);
+  const todayIso = useMemo(() => toLocalIso(new Date()), []);
 
-  const [config, setConfig] = useState<PlannerConfig>(initialConfig);
+  const [config, setConfig] = useState<PlannerConfig>(DEFAULT_PLANNER_CONFIG);
   const [sessions, setSessions] = useState<PlannedSession[]>(() =>
-    initialSessions.length > 0
-      ? initialSessions
-      : generateSevenDayPlan(initialConfig, statusBySubmateriId)
+    generateSevenDayPlan(DEFAULT_PLANNER_CONFIG, {}, getMondayOfCurrentWeek())
   );
-  const [saving, setSaving] = useState(false);
-  const [manualOpen, setManualOpen] = useState(false);
-
-  // Capy AI Schedule Assistant state
+  const [rechargeDates, setRechargeDates] = useState<string[]>([]);
   const [feedbackText, setFeedbackText] = useState("");
   const [adjusting, setAdjusting] = useState(false);
-  const [preview, setPreview] = useState<FeedbackPreview | null>(null);
+  const [assistantReply, setAssistantReply] = useState<{
+    summary: string;
+    changes?: string[];
+  } | null>(null);
 
-  const sevenDayBuckets = useMemo(
-    () => groupSessionsIntoSevenDays(sessions),
-    [sessions]
-  );
+  // "Ganti Materi" modal state
+  const [swapTargetDate, setSwapTargetDate] = useState<string | null>(null);
+  const [swapSlotId, setSwapSlotId] = useState<string>("__NEW__");
+  const [swapSection, setSwapSection] = useState<SectionCode>("A");
+  const [swapSearch, setSwapSearch] = useState("");
 
-  const previewBuckets = useMemo(
-    () => (preview ? groupSessionsIntoSevenDays(preview.nextSessions) : []),
-    [preview]
-  );
+  // Hydrate from localStorage then Supabase study_plans
+  useEffect(() => {
+    let loadedLocal = false;
+    try {
+      const raw = window.localStorage.getItem(storageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as {
+          config?: PlannerConfig;
+          sessions?: PlannedSession[];
+          rechargeDates?: string[];
+        };
+        if (parsed.config) setConfig(parsed.config);
+        if (Array.isArray(parsed.sessions) && parsed.sessions.length > 0) {
+          setSessions(parsed.sessions);
+          loadedLocal = true;
+        }
+        if (Array.isArray(parsed.rechargeDates)) {
+          setRechargeDates(parsed.rechargeDates);
+        }
+      }
+    } catch {
+      // Ignore malformed localStorage
+    }
 
-  async function persistPlan(
+    if (!userId || userId === "guest") return;
+    let cancelled = false;
+
+    (async () => {
+      try {
+        const supabase = createSupabaseBrowserClient();
+        const { data } = await supabase
+          .from("study_plans")
+          .select("config, sessions")
+          .eq("user_id", userId)
+          .maybeSingle<{
+            config: Record<string, unknown>;
+            sessions: PlannedSession[];
+          }>();
+
+        if (!cancelled && !loadedLocal && data) {
+          const remoteCfg = data.config?.weeklyConfig as
+            | PlannerConfig
+            | undefined;
+          const remoteRecharge = data.config?.rechargeDates as
+            | string[]
+            | undefined;
+          if (remoteCfg) setConfig(remoteCfg);
+          if (Array.isArray(remoteRecharge)) setRechargeDates(remoteRecharge);
+          if (Array.isArray(data.sessions) && data.sessions.length > 0) {
+            setSessions(data.sessions);
+          }
+        }
+      } catch {
+        // Offline fallback works via localStorage
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [storageKey, userId]);
+
+  async function persistWeeklyPlan(
     nextConfig: PlannerConfig,
     nextSessions: PlannedSession[],
-    lightModeDate?: string | null
+    nextRechargeDates: string[] = rechargeDates
   ) {
-    if (!schemaReady) {
-      pushToast(
-        "Updated locally. Run supabase/phase2_complete_migration.sql to save permanently.",
-        "info"
+    try {
+      window.localStorage.setItem(
+        storageKey,
+        JSON.stringify({
+          config: nextConfig,
+          sessions: nextSessions,
+          rechargeDates: nextRechargeDates,
+        })
       );
-      return;
+    } catch {
+      // Ignore quota errors
     }
 
-    setSaving(true);
+    if (!userId || userId === "guest") return;
     try {
       const supabase = createSupabaseBrowserClient();
-      const { error } = await supabase
+      const { data: existing } = await supabase
         .from("study_plans")
-        .upsert(
-          {
-            user_id: userId,
-            config: nextConfig,
-            sessions: nextSessions,
-            light_mode_date: lightModeDate ?? null,
-          },
-          { onConflict: "user_id" }
-        )
-        .select("id")
-        .single();
+        .select("config")
+        .eq("user_id", userId)
+        .maybeSingle<{ config: Record<string, unknown> }>();
 
-      if (error) {
-        pushToast(error.message, "error");
-      }
-    } finally {
-      setSaving(false);
+      const mergedConfig = {
+        ...(existing?.config ?? {}),
+        weeklyConfig: nextConfig,
+        rechargeDates: nextRechargeDates,
+      };
+
+      await supabase.from("study_plans").upsert(
+        {
+          user_id: userId,
+          config: mergedConfig,
+          sessions: nextSessions,
+        },
+        { onConflict: "user_id" }
+      );
+    } catch {
+      // Graceful localStorage fallback
     }
   }
 
-  async function handleGenerateSchedule() {
-    const generated = generateSevenDayPlan(config, statusBySubmateriId);
-    setSessions(generated);
-    setPreview(null);
-    await persistPlan(config, generated);
-    pushToast("Jadwal 7 hari baru berhasil dibuat!", "success");
+  function handleGenerateSchedule() {
+    const completed = sessions.filter((s) => s.completed);
+    const fresh = generateSevenDayPlan(config, {}, mondayBase);
+    const existingKeys = new Set(
+      completed.map((s) => `${s.dateIso}:${s.submateriId}`)
+    );
+    const merged = [
+      ...completed,
+      ...fresh.filter((s) => !existingKeys.has(`${s.dateIso}:${s.submateriId}`)),
+    ];
+    setSessions(merged);
+    setRechargeDates([]);
+    void persistWeeklyPlan(config, merged, []);
+    pushToast("Jadwal belajar Senin-Minggu berhasil disusun!", "success");
   }
 
-  async function requestAiScheduleAdjustment(rawPrompt: string) {
-    const cleaned = rawPrompt.trim();
-    if (!cleaned) return;
-    setAdjusting(true);
-    setFeedbackText(cleaned);
+  function handleToggleSession(sessionId: string) {
+    const next = sessions.map((s) =>
+      s.id === sessionId ? { ...s, completed: !s.completed } : s
+    );
+    setSessions(next);
+    void persistWeeklyPlan(config, next, rechargeDates);
+  }
 
+  const dayBuckets = useMemo(
+    () => groupSessionsIntoSevenDays(sessions, mondayBase).slice(0, 7),
+    [sessions, mondayBase]
+  );
+
+  async function activateStreakShieldIfToday(dateIso: string) {
+    if (dateIso !== todayIso || !userId || userId === "guest") return;
+    try {
+      const supabase = createSupabaseBrowserClient();
+      await supabase
+        .from("user_progression")
+        .update({ last_study_date: todayIso })
+        .eq("user_id", userId);
+    } catch {
+      // Offline fallback via localStorage rechargeDates
+    }
+  }
+
+  function handleMarkRechargeDay(dateIso: string, dayLabel: DayName) {
+    const res = shiftDayToRecharge(
+      sessions,
+      dateIso,
+      dayBuckets,
+      config,
+      rechargeDates
+    );
+    setSessions(res.nextSessions);
+    setRechargeDates(res.nextRechargeDates);
+    void persistWeeklyPlan(config, res.nextSessions, res.nextRechargeDates);
+    void activateStreakShieldIfToday(dateIso);
+
+    if (res.shiftedCount > 0) {
+      pushToast(
+        `${dayLabel} jadi Hari Istirahat Capy (Perisai Streak aktif!). ${res.shiftedCount} materi digeser ke hari berikutnya.`,
+        "info"
+      );
+    } else {
+      pushToast(
+        `${dayLabel} ditandai Hari Istirahat Capy. Perisai Istirahat menjaga streak kamu tetap aman!`,
+        "info"
+      );
+    }
+  }
+
+  function handleSkipAndPullNext(dateIso: string, dayLabel: DayName) {
+    const nextRecharge = rechargeDates.filter((d) => d !== dateIso);
+    const res = skipSessionAndPullNext(sessions, dateIso, dayBuckets, config, {});
+    setSessions(res.nextSessions);
+    setRechargeDates(nextRecharge);
+    void persistWeeklyPlan(config, res.nextSessions, nextRecharge);
+    pushToast(
+      res.skippedTitle
+        ? `${dayLabel}: "${res.skippedTitle}" dilewati, diganti "${res.pulledTitle}".`
+        : `${dayLabel}: Materi baru "${res.pulledTitle}" dimasukkan.`,
+      "success"
+    );
+  }
+
+  function handleLightMode15m(dateIso: string, dayLabel: DayName) {
+    const res = makeDayLight15m(sessions, dateIso, dayBuckets, config);
+    setSessions(res.nextSessions);
+    void persistWeeklyPlan(config, res.nextSessions, rechargeDates);
+    pushToast(
+      `${dayLabel} diubah ke Mode Ringan 15m.${res.shiftedCount > 0 ? ` ${res.shiftedCount} sesi lain digeser.` : ""}`,
+      "info"
+    );
+  }
+
+  function handleBoostPlusOne(dateIso: string, dayLabel: DayName) {
+    const nextRecharge = rechargeDates.filter((d) => d !== dateIso);
+    const res = pullExtraTopicToDay(sessions, dateIso, dayBuckets, config, {});
+    setSessions(res.nextSessions);
+    setRechargeDates(nextRecharge);
+    void persistWeeklyPlan(config, res.nextSessions, nextRecharge);
+    pushToast(
+      `${dayLabel} ditambah 1 materi prioritas: "${res.pulledTitle}"!`,
+      "success"
+    );
+  }
+
+  function handleReactivateDay(dateIso: string, dayLabel: DayName) {
+    const nextRecharge = rechargeDates.filter((d) => d !== dateIso);
+    setRechargeDates(nextRecharge);
+    void persistWeeklyPlan(config, sessions, nextRecharge);
+    pushToast(
+      `${dayLabel} diaktifkan kembali. Klik "Ganti Materi" untuk mengisi topik.`,
+      "success"
+    );
+  }
+
+  function openSwapModal(dateIso: string) {
+    const daySessions = sessions.filter((s) => s.dateIso === dateIso);
+    const firstOpen = daySessions.find((s) => !s.completed) ?? daySessions[0];
+    setSwapTargetDate(dateIso);
+    setSwapSlotId(firstOpen ? firstOpen.id : "__NEW__");
+    setSwapSearch("");
+  }
+
+  function handlePickSubmateri(item: SubmateriItem) {
+    if (!swapTargetDate) return;
+    const bucket = dayBuckets.find((b) => b.dateIso === swapTargetDate);
+    if (!bucket) return;
+
+    const nextRecharge = rechargeDates.filter((d) => d !== swapTargetDate);
+    const playlistId = sectionToPlaylistId(item.section);
+    const playlistLabel = `Bagian ${item.section}`;
+
+    let nextSessions: PlannedSession[];
+    if (swapSlotId === "__NEW__") {
+      const existingCount = bucket.sessions.length;
+      const [hStr, mStr] = config.startTime.split(":");
+      const totalMins =
+        (Number(hStr) || 19) * 60 +
+        (Number(mStr) || 0) +
+        existingCount * (config.sessionDurationMins + 10);
+      const hh = String(Math.floor((totalMins % 1440) / 60)).padStart(2, "0");
+      const mm = String(totalMins % 60).padStart(2, "0");
+
+      const newSession: PlannedSession = {
+        id: `${bucket.dateIso}-manual-${Date.now()}-${item.id}`,
+        dayIndex: bucket.dayIndex,
+        dayLabel: bucket.dayLabel,
+        dateIso: bucket.dateIso,
+        startTime: `${hh}:${mm}`,
+        durationMins: config.sessionDurationMins,
+        submateriId: item.id,
+        title: item.title,
+        playlistId,
+        playlistName: playlistLabel,
+        completed: false,
+      };
+      nextSessions = [...sessions, newSession];
+    } else {
+      nextSessions = sessions.map((s) =>
+        s.id === swapSlotId
+          ? {
+              ...s,
+              submateriId: item.id,
+              title: item.title,
+              playlistId,
+              playlistName: playlistLabel,
+              completed: false,
+            }
+          : s
+      );
+    }
+
+    setSessions(nextSessions);
+    setRechargeDates(nextRecharge);
+    void persistWeeklyPlan(config, nextSessions, nextRecharge);
+    setSwapTargetDate(null);
+    pushToast(
+      `Materi ${bucket.dayLabel} diperbarui: ${item.title} (${playlistLabel}).`,
+      "success"
+    );
+  }
+
+  async function handleQuickAdjust(e: React.FormEvent) {
+    e.preventDefault();
+    const text = feedbackText.trim();
+    if (!text) return;
+    setAdjusting(true);
     try {
       const res = await fetch("/api/adjust-schedule", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          feedbackText: cleaned,
+          feedbackText: text,
           config,
           sessions,
-          statusBySubmateriId,
+          statusBySubmateriId: {},
         }),
       });
 
-      if (!res.ok) {
-        const fb = fallbackAdjustSchedule(
-          cleaned,
-          config,
-          sessions,
-          statusBySubmateriId
-        );
-        setPreview(fb);
-        return;
+      if (res.ok) {
+        const json = (await res.json()) as {
+          ok?: boolean;
+          summary?: string;
+          nextConfig?: PlannerConfig;
+          nextSessions?: PlannedSession[];
+        };
+        if (json.ok && json.nextConfig && Array.isArray(json.nextSessions)) {
+          const isRestCmd =
+            text.toLowerCase().includes("kosong") ||
+            text.toLowerCase().includes("capek") ||
+            text.toLowerCase().includes("libur");
+          const nextRecharge =
+            isRestCmd && text.toLowerCase().includes("hari ini") && !rechargeDates.includes(todayIso)
+              ? [...rechargeDates, todayIso]
+              : rechargeDates;
+          setConfig(json.nextConfig);
+          setSessions(json.nextSessions);
+          setRechargeDates(nextRecharge);
+          void persistWeeklyPlan(json.nextConfig, json.nextSessions, nextRecharge);
+          if (isRestCmd && text.toLowerCase().includes("hari ini")) {
+            void activateStreakShieldIfToday(todayIso);
+          }
+          setAssistantReply({
+            summary: json.summary ?? "Jadwal berhasil disesuaikan!",
+            changes: Array.isArray((json as { changes?: unknown }).changes)
+              ? ((json as { changes?: string[] }).changes ?? [])
+              : undefined,
+          });
+          setFeedbackText("");
+          pushToast(json.summary ?? "Jadwal berhasil disesuaikan!", "success");
+          return;
+        }
       }
 
-      const data = await res.json();
-      if (data?.ok && Array.isArray(data.nextSessions)) {
-        setPreview({
-          summary: data.summary,
-          changes: Array.isArray(data.changes) ? data.changes : [],
-          nextConfig: data.nextConfig ?? config,
-          nextSessions: data.nextSessions,
-          source: data.source === "gemini" ? "gemini" : "fallback",
-        });
-      } else {
-        const fb = fallbackAdjustSchedule(
-          cleaned,
-          config,
-          sessions,
-          statusBySubmateriId
-        );
-        setPreview(fb);
-      }
+      const fb = fallbackAdjustSchedule(text, config, sessions, {}, mondayBase);
+      setConfig(fb.nextConfig);
+      setSessions(fb.nextSessions);
+      void persistWeeklyPlan(fb.nextConfig, fb.nextSessions, rechargeDates);
+      setAssistantReply({ summary: fb.summary, changes: fb.changes });
+      setFeedbackText("");
+      pushToast(fb.summary, "success");
     } catch {
-      const fb = fallbackAdjustSchedule(
-        cleaned,
-        config,
-        sessions,
-        statusBySubmateriId
-      );
-      setPreview(fb);
+      const fb = fallbackAdjustSchedule(text, config, sessions, {}, mondayBase);
+      setConfig(fb.nextConfig);
+      setSessions(fb.nextSessions);
+      void persistWeeklyPlan(fb.nextConfig, fb.nextSessions, rechargeDates);
+      setAssistantReply({ summary: fb.summary, changes: fb.changes });
+      setFeedbackText("");
+      pushToast(fb.summary, "success");
     } finally {
       setAdjusting(false);
     }
   }
 
-  function handleFeedbackSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    void requestAiScheduleAdjustment(feedbackText);
-  }
-
-  async function handleApplyPreview() {
-    if (!preview) return;
-    setConfig(preview.nextConfig);
-    setSessions(preview.nextSessions);
-    await persistPlan(preview.nextConfig, preview.nextSessions);
-    pushToast("Jadwal 7 hari diperbarui sesuai arahan Capy!", "success");
-    setPreview(null);
-    setFeedbackText("");
-  }
-
-  async function handleDeferToTomorrow(sessionId: string) {
-    const updated = sessions.map((s) => {
-      if (s.id !== sessionId) return s;
-      const d = new Date(`${s.dateIso}T00:00:00`);
-      d.setDate(d.getDate() + 1);
-      const y = d.getFullYear();
-      const m = String(d.getMonth() + 1).padStart(2, "0");
-      const day = String(d.getDate()).padStart(2, "0");
-      const map: DayName[] = [
-        "Minggu",
-        "Senin",
-        "Selasa",
-        "Rabu",
-        "Kamis",
-        "Jumat",
-        "Sabtu",
-      ];
-      return {
-        ...s,
-        dayIndex: s.dayIndex + 1,
-        dateIso: `${y}-${m}-${day}`,
-        dayLabel: map[d.getDay()],
-      };
-    });
-    setSessions(updated);
-    await persistPlan(config, updated);
-    pushToast("Sesi dipindahkan ke besok.", "info");
-  }
-
-  async function handleSwapTopic(sessionId: string) {
-    const target = sessions.find((s) => s.id === sessionId);
-    if (!target) return;
-    const usedIds = new Set(sessions.map((s) => s.submateriId));
-    const replacement = pickReplacementSubmateri(
-      target.submateriId,
-      target.playlistId,
-      statusBySubmateriId,
-      usedIds
-    );
-    if (!replacement) {
-      pushToast("Tidak ada topik lain untuk ditukar di playlist ini.", "info");
-      return;
-    }
-
-    const updated = sessions.map((s) =>
-      s.id === sessionId
-        ? {
-            ...s,
-            submateriId: replacement.id,
-            title: replacement.title,
-            playlistId: replacement.playlistId,
-            playlistName: replacement.playlistName,
-          }
-        : s
-    );
-    setSessions(updated);
-    await persistPlan(config, updated);
-    pushToast(`Topik ditukar ke: ${replacement.title}`, "success");
-  }
-
-  async function handleToggleComplete(sessionId: string) {
-    const updated = sessions.map((s) =>
-      s.id === sessionId ? { ...s, completed: !s.completed } : s
-    );
-    setSessions(updated);
-    await persistPlan(config, updated);
-  }
-
+  const totalSessions = sessions.length;
   const completedCount = sessions.filter((s) => s.completed).length;
 
+  const swapBucket = useMemo(
+    () => dayBuckets.find((b) => b.dateIso === swapTargetDate) ?? null,
+    [dayBuckets, swapTargetDate]
+  );
+
+  const filteredSwapItems = useMemo(() => {
+    const q = swapSearch.trim().toLowerCase();
+    return UTBK_2026_SUBMATERI.filter((item) => {
+      if (item.section !== swapSection) return false;
+      if (!q) return true;
+      return (
+        item.title.toLowerCase().includes(q) ||
+        item.topicGroup.toLowerCase().includes(q)
+      );
+    });
+  }, [swapSection, swapSearch]);
+
   return (
-    <div className="space-y-5">
+    <div className="min-w-0 space-y-3.5">
       <PixelCard
-        title="7-DAY UTBK STUDY PLANNER"
-        subtitle="Curhat aja santai ke Capy — jadwal 7 hari langsung disesuaikan tanpa ribet."
+        title="JADWAL BELAJAR MINGGUAN (SENIN-MINGGU)"
+        subtitle="Atur ritme belajar fleksibel 7 hari. Bisa kosongin hari saat lelah atau tukar materi Bagian A-H."
         badge={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {rechargeDates.length > 0 && (
+              <PixelBadge tone="amber">
+                <ShieldCheck className="h-3 w-3 shrink-0" />
+                <span>PERISAI ISTIRAHAT AKTIF</span>
+              </PixelBadge>
+            )}
             <PixelBadge tone="moss">
-              {completedCount}/{sessions.length} DONE
+              {completedCount} / {totalSessions} SESI SELESAI
             </PixelBadge>
-            <PixelButton
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={() => setManualOpen((prev) => !prev)}
-            >
-              <PixelIcon name="gear" className="h-3.5 w-3.5" />
-              <span>{manualOpen ? "TUTUP MANUAL" : "ATUR MANUAL"}</span>
-            </PixelButton>
           </div>
         }
       >
-        {/* Capy AI Schedule Assistant (Front & Center, Zero Friction) */}
-        <div className="border-3 border-[#3b261c] bg-[#faf3e6] p-4 shadow-[0_3px_0_0_#3b261c]">
-          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <PixelIcon name="speech" className="h-4 w-4" />
-              <span className="font-pixel text-[10px] text-[#3b261c]">
-                CAPY AI SCHEDULE ASSISTANT
-              </span>
-            </div>
-            <span className="text-[11px] font-semibold text-[#8c583a]">
-              Bahasa santai, typo, atau 1-klik tombol di bawah — semua masuk akal!
-            </span>
-          </div>
-
-          {/* 1-Click Quick Mood / Action Chips */}
-          <div className="mb-3 flex flex-wrap gap-2">
-            {QUICK_MOOD_CHIPS.map((chip) => (
-              <button
-                key={chip.id}
-                type="button"
-                disabled={adjusting}
-                onClick={() => void requestAiScheduleAdjustment(chip.prompt)}
-                className="pixel-btn inline-flex items-center gap-1.5 bg-[#fffdf9] px-2.5 py-1.5 text-xs font-bold text-[#3b261c] hover:bg-[#ffd166] disabled:opacity-50 cursor-pointer"
+        {/* Weekly Schedule Configuration */}
+        <div className="rpg-subcard border border-[#5C4033]/50 bg-[#FAF3E6] p-3 space-y-3">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+            <div>
+              <label
+                htmlFor="planner-weekday-hours"
+                className="mb-1 block text-xs font-bold"
               >
-                <PixelIcon name={chip.icon} className="h-3.5 w-3.5" />
-                <span>{chip.label}</span>
-              </button>
-            ))}
+                Target Hari Kerja (Jam/Hari)
+              </label>
+              <input
+                id="planner-weekday-hours"
+                type="number"
+                min={0.5}
+                max={8}
+                step={0.5}
+                value={config.weekdayHours}
+                onChange={(e) =>
+                  setConfig((prev) => ({
+                    ...prev,
+                    weekdayHours: Math.max(0.5, Math.min(8, Number(e.target.value) || 1)),
+                  }))
+                }
+                className="pixel-input w-full px-2.5 py-1 text-xs font-bold"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="planner-weekend-hours"
+                className="mb-1 block text-xs font-bold"
+              >
+                Target Akhir Pekan (Jam/Hari)
+              </label>
+              <input
+                id="planner-weekend-hours"
+                type="number"
+                min={0.5}
+                max={10}
+                step={0.5}
+                value={config.weekendHours}
+                onChange={(e) =>
+                  setConfig((prev) => ({
+                    ...prev,
+                    weekendHours: Math.max(0.5, Math.min(10, Number(e.target.value) || 1)),
+                  }))
+                }
+                className="pixel-input w-full px-2.5 py-1 text-xs font-bold"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="planner-duration"
+                className="mb-1 block text-xs font-bold"
+              >
+                Durasi Tiap Sesi
+              </label>
+              <select
+                id="planner-duration"
+                value={config.sessionDurationMins}
+                onChange={(e) =>
+                  setConfig((prev) => ({
+                    ...prev,
+                    sessionDurationMins: Number(e.target.value) as 25 | 40 | 50 | 60,
+                  }))
+                }
+                className="pixel-input w-full px-2.5 py-1 text-xs font-bold cursor-pointer"
+              >
+                <option value={25}>25 Menit (Ringan)</option>
+                <option value={40}>40 Menit (Standar)</option>
+                <option value={50}>50 Menit (Fokus)</option>
+                <option value={60}>60 Menit (Intensif)</option>
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="planner-start-time"
+                className="mb-1 block text-xs font-bold"
+              >
+                Jam Mulai Belajar
+              </label>
+              <input
+                id="planner-start-time"
+                type="time"
+                value={config.startTime}
+                onChange={(e) =>
+                  setConfig((prev) => ({
+                    ...prev,
+                    startTime: e.target.value || "19:00",
+                  }))
+                }
+                className="pixel-input w-full px-2.5 py-1 text-xs font-bold"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="planner-rest-day"
+                className="mb-1 block text-xs font-bold"
+              >
+                Hari Istirahat Rutin
+              </label>
+              <select
+                id="planner-rest-day"
+                value={config.restDay}
+                onChange={(e) =>
+                  setConfig((prev) => ({
+                    ...prev,
+                    restDay: e.target.value as DayName | "None",
+                  }))
+                }
+                className="pixel-input w-full px-2.5 py-1 text-xs font-bold cursor-pointer"
+              >
+                {DAYS_OF_WEEK.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+                <option value="None">Tanpa Hari Libur</option>
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="planner-focus-playlist"
+                className="mb-1 block text-xs font-bold"
+              >
+                Fokus Materi
+              </label>
+              <select
+                id="planner-focus-playlist"
+                value={config.focusPlaylist}
+                onChange={(e) =>
+                  setConfig((prev) => ({
+                    ...prev,
+                    focusPlaylist: e.target.value as PlaylistId | "ALL",
+                  }))
+                }
+                className="pixel-input w-full px-2.5 py-1 text-xs font-bold cursor-pointer"
+              >
+                <option value="ALL">Semua Subtes Seimbang</option>
+                {CURRICULUM_PLAYLISTS.map((pl) => (
+                  <option key={pl.id} value={pl.id}>
+                    {pl.name}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
-          {/* Casual Natural-Language Input */}
-          <form onSubmit={handleFeedbackSubmit} className="flex flex-col gap-2 sm:flex-row">
-            <label htmlFor="capy-ai-schedule-input" className="sr-only">
-              Minta Capy ubah jadwal
-            </label>
-            <input
-              id="capy-ai-schedule-input"
-              type="text"
-              value={feedbackText}
-              onChange={(e) => setFeedbackText(e.target.value)}
-              placeholder='Contoh: "besok mager banget dikitin dong", "rabu ada TO akbar jd libur", "pindah jam 8 malem"...'
-              className="pixel-input min-w-0 flex-1 bg-[#FFFDF9] px-3 py-2 text-xs text-[#3B261C] placeholder:text-[#8C583A]/60"
-            />
-            <PixelButton
-              type="submit"
-              variant="moss"
-              size="sm"
-              loading={adjusting}
-              disabled={!feedbackText.trim() || adjusting}
-            >
-              <PixelIcon name="send" className="h-3.5 w-3.5" />
-              <span>{adjusting ? "MIKIR..." : "ATUR JADWAL"}</span>
-            </PixelButton>
-          </form>
-
-          {/* Crystal-Clear Preview -> Apply / Batal Confirmation Card */}
-          {preview && (
-            <div className="mt-3.5 border-3 border-[#2d6336] bg-[#e7f6e9] p-3.5 text-xs text-[#173a1d] shadow-[0_3px_0_0_#2d6336]">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-pixel text-[9px] text-[#2d6336]">
-                  PREVIEW PERUBAHAN JADWAL
-                </span>
-                <PixelBadge tone={preview.source === "gemini" ? "moss" : "amber"}>
-                  {preview.source === "gemini" ? "CAPY AI" : "SMART FALLBACK"}
-                </PixelBadge>
-              </div>
-
-              <p className="mt-1.5 text-sm font-bold text-[#173a1d]">
-                {preview.summary}
-              </p>
-
-              {preview.changes.length > 0 && (
-                <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-[#173a1d]">
-                  {preview.changes.map((c, idx) => (
-                    <li key={idx}>{c}</li>
-                  ))}
-                </ul>
-              )}
-
-              {/* Compact 7-day count diff strip */}
-              <div className="mt-2.5 flex flex-wrap gap-1.5">
-                {previewBuckets.map((day) => (
-                  <span
-                    key={day.dateIso}
-                    className="border border-[#2d6336] bg-[#fffdf9] px-2 py-0.5 text-[10px] font-bold text-[#173a1d]"
-                  >
-                    {day.dayLabel.slice(0, 3)}:{" "}
-                    {day.sessions.length === 0
-                      ? "Libur"
-                      : `${day.sessions.length} sesi`}
-                  </span>
-                ))}
-              </div>
-
-              <div className="mt-3 flex flex-wrap gap-2">
-                <PixelButton
-                  type="button"
-                  variant="moss"
-                  size="sm"
-                  loading={saving}
-                  onClick={handleApplyPreview}
-                >
-                  <PixelIcon name="check" className="h-3.5 w-3.5" />
-                  <span>APPLY JADWAL</span>
-                </PixelButton>
-                <PixelButton
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => setPreview(null)}
-                >
-                  BATAL
-                </PixelButton>
-              </div>
+          <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-[#5C4033]/35 pt-2.5">
+            <div className="w-full sm:w-64">
+              <PixelProgressBar
+                value={completedCount}
+                max={Math.max(1, totalSessions)}
+                label="Progres Minggu Ini"
+                tone="moss"
+              />
             </div>
-          )}
+
+            <PixelButton
+              type="button"
+              variant="primary"
+              size="sm"
+              onClick={handleGenerateSchedule}
+            >
+              <RefreshCw className="h-3.5 w-3.5 shrink-0" />
+              <span>Susun Jadwal Minggu Ini</span>
+            </PixelButton>
+          </div>
         </div>
 
-        {/* Optional Collapsible Manual Generator Settings */}
-        {manualOpen && (
-          <div className="mt-4 border-2 border-[#d4be98] bg-[#faf3e6] p-3.5">
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-              <div>
-                <label
-                  htmlFor="plan-wd"
-                  className="mb-1 block text-[11px] font-bold text-[#3b261c]"
-                >
-                  Weekday (Jam)
-                </label>
-                <input
-                  id="plan-wd"
-                  type="number"
-                  step={0.5}
-                  min={0.5}
-                  max={8}
-                  value={config.weekdayHours}
-                  onChange={(e) =>
-                    setConfig((c) => ({
-                      ...c,
-                      weekdayHours: Number(e.target.value) || 1,
-                    }))
-                  }
-                  className="pixel-input w-full bg-[#FFFDF9] px-2.5 py-1.5 text-xs text-[#3B261C]"
-                />
-              </div>
+        {/* Natural-Language AI Schedule Assistant */}
+        <form
+          onSubmit={handleQuickAdjust}
+          className="mt-3 rpg-subcard flex flex-wrap items-center gap-2 border border-[#5C4033]/50 bg-[#FAF3E6] p-2.5"
+        >
+          <Sparkles className="h-4 w-4 shrink-0 text-[#D97724]" />
+          <input
+            type="text"
+            value={feedbackText}
+            onChange={(e) => setFeedbackText(e.target.value)}
+            placeholder="Ngobrol ke Capy: mis. 'udah belajar peluang kemarin ganti yuk', 'hari ini capek kosongin', 'besok geser lusa'..."
+            aria-label="Asisten AI Jadwal Belajar"
+            className="pixel-input min-w-0 flex-1 px-2.5 py-1.5 text-xs"
+          />
+          <PixelButton
+            type="submit"
+            variant="primary"
+            size="sm"
+            loading={adjusting}
+          >
+            Atur Otomatis
+          </PixelButton>
+        </form>
 
-              <div>
-                <label
-                  htmlFor="plan-we"
-                  className="mb-1 block text-[11px] font-bold text-[#3b261c]"
-                >
-                  Weekend (Jam)
-                </label>
-                <input
-                  id="plan-we"
-                  type="number"
-                  step={0.5}
-                  min={0.5}
-                  max={10}
-                  value={config.weekendHours}
-                  onChange={(e) =>
-                    setConfig((c) => ({
-                      ...c,
-                      weekendHours: Number(e.target.value) || 2,
-                    }))
-                  }
-                  className="pixel-input w-full bg-[#FFFDF9] px-2.5 py-1.5 text-xs text-[#3B261C]"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="plan-dur"
-                  className="mb-1 block text-[11px] font-bold text-[#3b261c]"
-                >
-                  Durasi Sesi
-                </label>
-                <select
-                  id="plan-dur"
-                  value={config.sessionDurationMins}
-                  onChange={(e) =>
-                    setConfig((c) => ({
-                      ...c,
-                      sessionDurationMins: Number(e.target.value) as 25 | 40 | 50 | 60,
-                    }))
-                  }
-                  className="pixel-input w-full bg-[#FFFDF9] px-2 py-1.5 text-xs text-[#3B261C]"
-                >
-                  {[25, 40, 50, 60].map((m) => (
-                    <option key={m} value={m}>
-                      {m} menit
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="plan-start"
-                  className="mb-1 block text-[11px] font-bold text-[#3b261c]"
-                >
-                  Jam Mulai
-                </label>
-                <input
-                  id="plan-start"
-                  type="time"
-                  value={config.startTime}
-                  onChange={(e) =>
-                    setConfig((c) => ({ ...c, startTime: e.target.value }))
-                  }
-                  className="pixel-input w-full bg-[#FFFDF9] px-2 py-1.5 text-xs text-[#3B261C]"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="plan-rest"
-                  className="mb-1 block text-[11px] font-bold text-[#3b261c]"
-                >
-                  Hari Istirahat
-                </label>
-                <select
-                  id="plan-rest"
-                  value={config.restDay}
-                  onChange={(e) =>
-                    setConfig((c) => ({
-                      ...c,
-                      restDay: e.target.value as DayName | "None",
-                    }))
-                  }
-                  className="pixel-input w-full bg-[#FFFDF9] px-2 py-1.5 text-xs text-[#3B261C]"
-                >
-                  <option value="None">Tanpa Libur</option>
-                  {DAYS_OF_WEEK.map((d) => (
-                    <option key={d} value={d}>
-                      {d}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="plan-focus"
-                  className="mb-1 block text-[11px] font-bold text-[#3b261c]"
-                >
-                  Fokus Playlist
-                </label>
-                <select
-                  id="plan-focus"
-                  value={config.focusPlaylist}
-                  onChange={(e) =>
-                    setConfig((c) => ({
-                      ...c,
-                      focusPlaylist: e.target.value as PlaylistId | "ALL",
-                    }))
-                  }
-                  className="pixel-input w-full bg-[#FFFDF9] px-2 py-1.5 text-xs text-[#3B261C]"
-                >
-                  <option value="ALL">Semua Seimbang</option>
-                  {CURRICULUM_PLAYLISTS.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="mt-3 flex justify-end">
-              <PixelButton
-                type="button"
-                variant="primary"
-                size="sm"
-                loading={saving}
-                onClick={handleGenerateSchedule}
-              >
-                <PixelIcon name="calendar" className="h-3.5 w-3.5" />
-                <span>GENERATE ULANG 7 HARI</span>
-              </PixelButton>
-            </div>
+        {assistantReply && (
+          <div className="mt-2 border border-[#3A7D44]/60 bg-[#e7f6e9] p-2.5 text-xs text-[#173a1d] space-y-1">
+            <p className="font-bold">Capy AI: {assistantReply.summary}</p>
+            {assistantReply.changes && assistantReply.changes.length > 0 && (
+              <ul className="list-disc pl-4 text-[11px] space-y-0.5">
+                {assistantReply.changes.map((c, idx) => (
+                  <li key={idx}>{c}</li>
+                ))}
+              </ul>
+            )}
           </div>
         )}
 
-        {/* 7-Day Schedule Cards (Shows Rest Days Clearly + Done / Besok / Tukar) */}
-        <div className="mt-5 grid grid-cols-1 gap-3 md:grid-cols-2">
-          {sevenDayBuckets.map((day, idx) => (
-            <section
-              key={day.dateIso}
-              className="border-3 border-[#3b261c] bg-[#faf3e6] p-3.5"
-            >
-              <div className="mb-2.5 flex items-center justify-between border-b border-[#e3d2b4] pb-2">
-                <h3 className="font-pixel text-[10px] text-[#3b261c]">
-                  {idx === 0 ? "HARI INI · " : idx === 1 ? "BESOK · " : ""}
-                  {day.dayLabel.toUpperCase()} · {day.dateIso}
-                </h3>
-                <PixelBadge tone={day.sessions.length === 0 ? "wood" : "amber"}>
-                  {day.sessions.length === 0
-                    ? "LIBUR"
-                    : `${day.sessions.length} SESI`}
-                </PixelBadge>
-              </div>
+        {/* Senin - Minggu 7-Day Grid */}
+        <div className="mt-3.5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {dayBuckets.map((bucket) => {
+            const isToday = bucket.dateIso === todayIso;
+            const isConfigRest =
+              config.restDay !== "None" && bucket.dayLabel === config.restDay;
+            const isManualRecharge = rechargeDates.includes(bucket.dateIso);
+            const isRechargeState =
+              isManualRecharge || (isConfigRest && bucket.sessions.length === 0);
+            const doneInDay = bucket.sessions.filter((s) => s.completed).length;
 
-              {day.sessions.length === 0 ? (
-                <div className="flex items-center gap-2 border-2 border-dashed border-[#d4be98] bg-[#fffdf9] p-3 text-xs text-[#8c583a]">
-                  <PixelIcon name="tea" className="h-4 w-4 shrink-0" />
-                  <span>Hari istirahat / kosong. Recharge energi dulu ya!</span>
-                </div>
-              ) : (
-                <ul className="space-y-2">
-                  {day.sessions.map((session) => (
-                    <li
-                      key={session.id}
-                      className={`flex items-start justify-between gap-2 border-2 p-2.5 text-xs ${
-                        session.completed
-                          ? "border-[#2d6336] bg-[#e7f6e9]"
-                          : "border-[#d4be98] bg-[#fffdf9]"
-                      }`}
-                    >
-                      <div className="min-w-0 flex-1">
-                        <p className="font-pixel text-[8px] text-[#8c583a]">
-                          {session.startTime} · {session.durationMins}M ·{" "}
-                          {session.playlistName.toUpperCase()}
-                        </p>
-                        <p
-                          className={`mt-1 font-bold ${
-                            session.completed
-                              ? "line-through text-[#2d6336]"
-                              : "text-[#2a1810]"
-                          }`}
-                        >
-                          {session.title}
-                        </p>
+            return (
+              <section
+                key={bucket.dateIso}
+                className={`rpg-subcard min-w-0 flex flex-col border bg-[#FAF3E6] ${
+                  isToday ? "border-2 border-[#D97724]" : "border-[#5C4033]/50"
+                }`}
+              >
+                <header
+                  className={`flex items-center justify-between gap-2 border-b border-[#5C4033]/35 px-3 py-2 ${
+                    isToday
+                      ? "bg-[#D97724] text-[#FFFDF9]"
+                      : isRechargeState
+                        ? "bg-[#3A7D44] text-[#FFFDF9]"
+                        : "bg-[#2D1B10] text-[#FFFDF9]"
+                  }`}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <CalendarDays className="h-3.5 w-3.5 shrink-0 text-[#E9A825]" />
+                    <div className="min-w-0">
+                      <h3 className="font-pixel text-[10px] text-[#E9A825]">
+                        {bucket.dayLabel.toUpperCase()}
+                      </h3>
+                      <p className="text-[10px] text-[#f5e7d0]">
+                        {bucket.dateIso}
+                        {isToday ? " • Hari Ini" : ""}
+                      </p>
+                    </div>
+                  </div>
+                  <span className="whitespace-nowrap shrink-0 border border-[#FFFDF9]/40 bg-[#1e120a] px-1.5 py-0.5 font-pixel text-[8px] text-[#FFFDF9]">
+                    {isRechargeState ? "RECHARGE" : `${doneInDay}/${bucket.sessions.length}`}
+                  </span>
+                </header>
+
+                <div className="p-2.5 flex-1">
+                  {isRechargeState && bucket.sessions.length === 0 ? (
+                    <div className="border-2 border-dashed border-[#3A7D44]/60 bg-[#e7f6e9] p-3 text-center text-xs text-[#173a1d] space-y-1.5">
+                      <div className="inline-flex items-center gap-1.5 font-pixel text-[9px] text-[#23572b]">
+                        <Coffee className="h-3.5 w-3.5" />
+                        <span>HARI ISTIRAHAT CAPY (RECHARGE)</span>
                       </div>
-
-                      <div className="flex shrink-0 flex-wrap items-center gap-1">
+                      <div className="inline-flex items-center gap-1 border border-[#3A7D44] bg-[#FFFDF9] px-2 py-0.5 text-[10px] font-bold text-[#173a1d]">
+                        <ShieldCheck className="h-3 w-3 text-[#3A7D44]" />
+                        <span>Perisai Istirahat Capy — Streak Aman!</span>
+                      </div>
+                      <p className="text-[11px] leading-snug">
+                        Jadwal hari ini dikosongkan tanpa penalti streak. Topik digeser ke hari aktif berikutnya.
+                      </p>
+                      {isManualRecharge && (
                         <button
                           type="button"
-                          onClick={() => void handleToggleComplete(session.id)}
-                          className="border border-[#2d6336] bg-[#c7e6cb] px-2 py-1 text-[10px] font-bold text-[#173a1d] cursor-pointer"
+                          onClick={() =>
+                            handleReactivateDay(bucket.dateIso, bucket.dayLabel)
+                          }
+                          className="mt-1 border border-[#3A7D44] bg-[#FFFDF9] px-2 py-0.5 text-[10px] font-bold text-[#173a1d] cursor-pointer hover:bg-[#c7e6cb]"
                         >
-                          {session.completed ? "Undo" : "Done"}
+                          Aktifkan Hari Ini
                         </button>
-                        {!session.completed && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => void handleDeferToTomorrow(session.id)}
-                              className="border border-[#8c583a] bg-[#faf3e6] px-2 py-1 text-[10px] font-bold text-[#3b261c] hover:bg-[#ffd166] cursor-pointer"
-                            >
-                              Besok
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void handleSwapTopic(session.id)}
-                              title="Tukar ke topik lain"
-                              className="border border-[#8c583a] bg-[#fffdf9] px-2 py-1 text-[10px] font-bold text-[#6e4e37] hover:bg-[#f4e6cc] cursor-pointer"
-                            >
-                              Tukar
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-          ))}
+                      )}
+                    </div>
+                  ) : bucket.sessions.length === 0 ? (
+                    <div className="py-4 text-center text-xs text-[var(--ink-muted)] space-y-1">
+                      <p className="font-bold">Jadwal Kosong</p>
+                      <p className="text-[11px]">
+                        Klik Ganti Materi untuk menambah topik Bagian A-H.
+                      </p>
+                    </div>
+                  ) : (
+                    <ul className="space-y-2">
+                      {bucket.sessions.map((session) => (
+                        <li
+                          key={session.id}
+                          className={`rpg-surface border p-2 text-xs transition-colors ${
+                            session.completed
+                              ? "border-[#3A7D44]/60 bg-[#e7f6e9]/60"
+                              : "border-[#5C4033]/50 bg-[#FFFDF9]"
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleToggleSession(session.id)}
+                            className="flex w-full items-start gap-2 text-left cursor-pointer"
+                          >
+                            {session.completed ? (
+                              <CheckSquare className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#3A7D44]" />
+                            ) : (
+                              <Square className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#D97724]" />
+                            )}
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-[var(--ink-muted)]">
+                                <span className="inline-flex items-center gap-1 whitespace-nowrap font-bold text-[#D97724]">
+                                  <Clock className="h-3 w-3 shrink-0" />
+                                  {session.startTime} ({session.durationMins}m)
+                                </span>
+                                <span className="whitespace-nowrap shrink-0 border border-[#5C4033]/50 px-1 py-0.2 text-[9px] font-semibold">
+                                  {session.playlistName}
+                                </span>
+                              </div>
+                              <p
+                                className={`font-bold leading-snug ${
+                                  session.completed
+                                    ? "line-through text-[#3A7D44]"
+                                    : ""
+                                }`}
+                              >
+                                {session.title}
+                              </p>
+                            </div>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                {/* Day Card Actions: 5 Quick Mood & Condition Buttons */}
+                <div className="border-t border-[#5C4033]/35 px-2.5 py-2 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-1">
+                    {!isRechargeState && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleMarkRechargeDay(bucket.dateIso, bucket.dayLabel)
+                        }
+                        className="inline-flex items-center gap-1 border border-[#3A7D44]/50 bg-[#e7f6e9] px-2 py-1 text-[10px] font-bold text-[#173a1d] cursor-pointer hover:bg-[#c7e6cb]"
+                      >
+                        <Coffee className="h-3 w-3 shrink-0" />
+                        <span>Lagi Capek / Kosongin Hari Ini</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleSkipAndPullNext(bucket.dateIso, bucket.dayLabel)
+                      }
+                      className="inline-flex items-center gap-1 border border-[#5C4033]/40 bg-[#FFFDF9] px-2 py-1 text-[10px] font-bold text-[#2D1B10] cursor-pointer hover:border-[#D97724]"
+                    >
+                      <FastForward className="h-3 w-3 shrink-0 text-[#D97724]" />
+                      <span>Udah Belajar Kemarin / Skip</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleLightMode15m(bucket.dateIso, bucket.dayLabel)
+                      }
+                      className="inline-flex items-center gap-1 border border-[#5C4033]/40 bg-[#FFFDF9] px-2 py-1 text-[10px] font-bold text-[#2D1B10] cursor-pointer hover:border-[#3A7D44]"
+                    >
+                      <Feather className="h-3 w-3 shrink-0 text-[#3A7D44]" />
+                      <span>Lagi Sibuk (Mode Ringan 15m)</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleBoostPlusOne(bucket.dateIso, bucket.dayLabel)
+                      }
+                      className="inline-flex items-center gap-1 border border-[#5C4033]/40 bg-[#FFFDF9] px-2 py-1 text-[10px] font-bold text-[#2D1B10] cursor-pointer hover:border-[#D97724]"
+                    >
+                      <Zap className="h-3 w-3 shrink-0 text-[#E9A825]" />
+                      <span>Lagi Semangat (+1 Materi)</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => openSwapModal(bucket.dateIso)}
+                      className="inline-flex items-center gap-1 border border-[#3B2314]/50 bg-[#FFFDF9] px-2 py-1 text-[10px] font-bold text-[#2D1B10] cursor-pointer hover:border-[#D97724] hover:text-[#D97724]"
+                    >
+                      <BookOpen className="h-3 w-3 shrink-0" />
+                      <span>Ganti Materi</span>
+                    </button>
+                  </div>
+
+                  <div className="flex justify-end">
+                    <Link
+                      href="/materials"
+                      className="text-[10px] font-bold text-[#D97724] hover:underline"
+                    >
+                      Bank Materi &rarr;
+                    </Link>
+                  </div>
+                </div>
+              </section>
+            );
+          })}
         </div>
       </PixelCard>
+
+      {/* Ganti Materi Modal (Bagian A-H) */}
+      <PixelModal
+        open={Boolean(swapBucket)}
+        onClose={() => setSwapTargetDate(null)}
+        title={
+          swapBucket
+            ? `GANTI MATERI • ${swapBucket.dayLabel.toUpperCase()}`
+            : "GANTI MATERI"
+        }
+      >
+        {swapBucket && (
+          <div className="space-y-3">
+            {/* Slot selector */}
+            <div className="space-y-1">
+              <p className="text-[11px] font-bold text-[var(--ink-muted)]">
+                Pilih sesi yang ingin diganti atau tambah sesi baru:
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {swapBucket.sessions.map((s, idx) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => setSwapSlotId(s.id)}
+                    className={`border px-2 py-1 text-[10px] font-bold cursor-pointer ${
+                      swapSlotId === s.id
+                        ? "border-[#D97724] bg-[#D97724] text-[#FFFDF9]"
+                        : "rpg-subcard border-[#5C4033]/40 bg-[#FAF3E6]"
+                    }`}
+                  >
+                    Sesi {idx + 1}: {s.title.slice(0, 18)}
+                    {s.title.length > 18 ? "..." : ""}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => setSwapSlotId("__NEW__")}
+                  className={`border px-2 py-1 text-[10px] font-bold cursor-pointer ${
+                    swapSlotId === "__NEW__"
+                      ? "border-[#3A7D44] bg-[#3A7D44] text-[#FFFDF9]"
+                      : "rpg-subcard border-[#5C4033]/40 bg-[#FAF3E6]"
+                  }`}
+                >
+                  + Tambah Sesi Baru
+                </button>
+              </div>
+            </div>
+
+            {/* Bagian A-H Tabs */}
+            <div className="space-y-1">
+              <p className="text-[11px] font-bold text-[var(--ink-muted)]">
+                Pilih Bagian (A-H):
+              </p>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                {UTBK_SECTIONS.map((sec) => (
+                  <button
+                    key={sec.code}
+                    type="button"
+                    onClick={() => setSwapSection(sec.code)}
+                    title={sec.title}
+                    className={`border px-2 py-1 text-center text-[10px] font-bold cursor-pointer ${
+                      swapSection === sec.code
+                        ? "border-[#3B2314] bg-[#2D1B10] text-[#E9A825]"
+                        : "rpg-subcard border-[#5C4033]/40 bg-[#FAF3E6]"
+                    }`}
+                  >
+                    Bagian {sec.code}
+                  </button>
+                ))}
+              </div>
+              <p className="text-[11px] font-semibold text-[#D97724]">
+                {UTBK_SECTIONS.find((s) => s.code === swapSection)?.title}
+              </p>
+            </div>
+
+            {/* Search submateri */}
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[#8c583a]" />
+              <input
+                type="text"
+                value={swapSearch}
+                onChange={(e) => setSwapSearch(e.target.value)}
+                placeholder="Cari submateri di bagian ini..."
+                className="pixel-input w-full pl-8 pr-2.5 py-1.5 text-xs"
+              />
+            </div>
+
+            {/* Submateri list */}
+            <div className="max-h-56 overflow-y-auto space-y-1 pr-1">
+              {filteredSwapItems.length === 0 ? (
+                <p className="py-4 text-center text-xs text-[var(--ink-muted)]">
+                  Tidak ada submateri yang cocok.
+                </p>
+              ) : (
+                filteredSwapItems.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handlePickSubmateri(item)}
+                    className="rpg-subcard flex w-full items-center justify-between gap-2 border border-[#5C4033]/40 bg-[#FAF3E6] px-2.5 py-1.5 text-left text-xs cursor-pointer hover:border-[#D97724]"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-bold truncate">{item.title}</p>
+                      <p className="text-[10px] text-[var(--ink-muted)] truncate">
+                        {item.topicGroup}
+                      </p>
+                    </div>
+                    <PixelBadge
+                      tone={
+                        item.priority === "P1"
+                          ? "berry"
+                          : item.priority === "P2"
+                            ? "amber"
+                            : "wood"
+                      }
+                    >
+                      {item.priority}
+                    </PixelBadge>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+      </PixelModal>
     </div>
   );
 }
-
-export { DEFAULT_PLANNER_CONFIG };

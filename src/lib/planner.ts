@@ -324,13 +324,111 @@ export function fallbackAdjustSchedule(
   const changes: string[] = [];
   const completedSessions = currentSessions.filter((s) => s.completed);
 
-  // Quick case A: "hari ini" light mode ("hari ini capek / mager / ringan")
+  // Quick case A0: "besok ... geser ke lusa" (shift tomorrow's sessions to day+2)
+  if (lower.includes("lusa") && (lower.includes("geser") || lower.includes("pindah"))) {
+    const tomorrow = new Date(baseDate);
+    tomorrow.setDate(baseDate.getDate() + 1);
+    const lusa = new Date(baseDate);
+    lusa.setDate(baseDate.getDate() + 2);
+    const tomorrowIso = toIsoDate(tomorrow);
+    const lusaIso = toIsoDate(lusa);
+    const lusaLabel = getIndonesianDayName(lusa);
+    const lusaExisting = currentSessions.filter((s) => s.dateIso === lusaIso).length;
+    let moved = 0;
+    const nextSessions = currentSessions.map((s) => {
+      if (s.dateIso !== tomorrowIso || s.completed) return s;
+      const offset = lusaExisting + moved;
+      moved += 1;
+      return {
+        ...s,
+        dayIndex: 2,
+        dayLabel: lusaLabel,
+        dateIso: lusaIso,
+        startTime: addMinutesToTime(nextConfig.startTime, offset * (s.durationMins + 10)),
+      };
+    });
+    const msg = `Jadwal besok (${moved} sesi) sudah Capy geser ke lusa (${lusaLabel}) biar acara keluargamu aman!`;
+    changes.push(msg);
+    return { summary: msg, changes, nextConfig, nextSessions, source: "fallback" };
+  }
+
+  // Quick case A1: "udah belajar <X> kemarin" / "skip" (swap out already-learned topic)
+  if (
+    lower.includes("udah belajar") ||
+    lower.includes("sudah belajar") ||
+    lower.includes("sudah paham") ||
+    lower.includes("skip")
+  ) {
+    const todayIso = toIsoDate(baseDate);
+    const todayLabel = getIndonesianDayName(baseDate);
+    const usedIds = new Set(currentSessions.map((s) => s.submateriId));
+    const requestedMatch = ALL_SUBMATERI.find((item) => {
+      const words = item.title.toLowerCase().split(/\s+/).filter((w) => w.length >= 4);
+      return words.some((w) => lower.includes(w) && !lower.includes(`udah belajar ${w}`) && !lower.includes(`sudah belajar ${w}`));
+    });
+    const targetSlot =
+      currentSessions.find((s) => s.dateIso === todayIso && !s.completed) ??
+      currentSessions.find((s) => !s.completed);
+    const replacement =
+      requestedMatch ??
+      ALL_SUBMATERI.find((s) => !usedIds.has(s.id)) ??
+      ALL_SUBMATERI[0];
+
+    if (targetSlot && replacement) {
+      const nextSessions = currentSessions.map((s) =>
+        s.id === targetSlot.id
+          ? {
+              ...s,
+              submateriId: replacement.id,
+              title: replacement.title,
+              playlistId: replacement.playlistId,
+              playlistName: replacement.playlistName,
+              completed: false,
+            }
+          : s
+      );
+      const msg = `Siap! Topik "${targetSlot.title}" dilewati dan slot ${todayLabel} langsung diisi "${replacement.title}".`;
+      changes.push(msg);
+      return { summary: msg, changes, nextConfig, nextSessions, source: "fallback" };
+    }
+  }
+
+  // Quick case A2: "hari ini fokus LBE sama bacaan" / "fokus hari ini"
+  if (
+    lower.includes("hari ini") &&
+    (lower.includes("fokus") || lower.includes("pengen") || lower.includes("mau")) &&
+    (lower.includes("lbe") || lower.includes("inggris") || lower.includes("bacaan") || lower.includes("lbi"))
+  ) {
+    const todayIso = toIsoDate(baseDate);
+    const lbePool = ALL_SUBMATERI.filter((s) => s.playlistId === "bahasa-inggris");
+    const lbiPool = ALL_SUBMATERI.filter((s) => s.playlistId === "bhs-indonesia-dasar");
+    const combined = [lbePool[0], lbiPool[0], lbePool[1]].filter(Boolean);
+    let idx = 0;
+    const nextSessions = currentSessions.map((s) => {
+      if (s.dateIso !== todayIso || s.completed) return s;
+      const pick = combined[idx % combined.length] ?? s;
+      idx += 1;
+      return {
+        ...s,
+        submateriId: pick.id,
+        title: pick.title,
+        playlistId: pick.playlistId,
+        playlistName: pick.playlistName,
+      };
+    });
+    const msg = "Beres! Sesi hari ini sudah Capy fokuskan ke Literasi Bahasa Inggris (LBE) dan bacaan LBI/PBM.";
+    changes.push(msg);
+    return { summary: msg, changes, nextConfig, nextSessions, source: "fallback" };
+  }
+
+  // Quick case A: "hari ini" light mode ("hari ini capek / mager / ringan / kosongin")
   const wantsTodayLight =
     (lower.includes("hari ini") || lower.includes("today")) &&
     (lower.includes("capek") ||
       lower.includes("mager") ||
       lower.includes("ringan") ||
       lower.includes("dikit") ||
+      lower.includes("kosong") ||
       lower.includes("kewalahan"));
 
   // Quick case B: "besok" light mode ("besok mager / dikitin")
@@ -546,4 +644,277 @@ export function previewNaturalLanguageFeedback(
     statusBySubmateriId,
     baseDate
   );
+}
+
+/**
+ * Turns a target date into a Recharge day and shifts its uncompleted sessions
+ * to the next available non-rest day(s) in the 7-day Senin-Minggu schedule.
+ */
+export function shiftDayToRecharge(
+  sessions: PlannedSession[],
+  targetDateIso: string,
+  buckets: DayScheduleBucket[],
+  config: PlannerConfig,
+  rechargeDates: string[]
+): {
+  nextSessions: PlannedSession[];
+  nextRechargeDates: string[];
+  shiftedCount: number;
+} {
+  const nextRechargeDates = rechargeDates.includes(targetDateIso)
+    ? rechargeDates
+    : [...rechargeDates, targetDateIso];
+  const rechargeSet = new Set(nextRechargeDates);
+
+  const targetIdx = buckets.findIndex((b) => b.dateIso === targetDateIso);
+  const orderedAfterTarget =
+    targetIdx >= 0
+      ? [...buckets.slice(targetIdx + 1), ...buckets.slice(0, targetIdx)]
+      : buckets;
+
+  const availableBuckets = orderedAfterTarget.filter(
+    (b) =>
+      b.dateIso !== targetDateIso &&
+      !rechargeSet.has(b.dateIso) &&
+      (config.restDay === "None" || b.dayLabel !== config.restDay)
+  );
+
+  const toShift = sessions.filter(
+    (s) => s.dateIso === targetDateIso && !s.completed
+  );
+
+  if (availableBuckets.length === 0) {
+    return {
+      nextSessions: sessions,
+      nextRechargeDates,
+      shiftedCount: 0,
+    };
+  }
+
+  const remaining = sessions.filter(
+    (s) => s.dateIso !== targetDateIso || s.completed
+  );
+
+  const countByDate = new Map<string, number>();
+  for (const s of remaining) {
+    countByDate.set(s.dateIso, (countByDate.get(s.dateIso) ?? 0) + 1);
+  }
+
+  const shifted: PlannedSession[] = toShift.map((s, idx) => {
+    const dest = availableBuckets[idx % availableBuckets.length];
+    const existingCount = countByDate.get(dest.dateIso) ?? 0;
+    countByDate.set(dest.dateIso, existingCount + 1);
+
+    return {
+      ...s,
+      id: `${dest.dateIso}-shift-${idx}-${s.submateriId}`,
+      dayIndex: dest.dayIndex,
+      dayLabel: dest.dayLabel,
+      dateIso: dest.dateIso,
+      startTime: addMinutesToTime(
+        config.startTime,
+        existingCount * (s.durationMins + 10)
+      ),
+    };
+  });
+
+  return {
+    nextSessions: [...remaining, ...shifted],
+    nextRechargeDates,
+    shiftedCount: shifted.length,
+  };
+}
+
+/**
+ * Marks the first uncompleted topic on targetDateIso as skipped/already covered
+ * and immediately pulls the next unstudied topic into that slot.
+ */
+export function skipSessionAndPullNext(
+  sessions: PlannedSession[],
+  targetDateIso: string,
+  buckets: DayScheduleBucket[],
+  config: PlannerConfig,
+  statusBySubmateriId: Record<string, UnderstandingLevel>
+): {
+  nextSessions: PlannedSession[];
+  skippedTitle: string | null;
+  pulledTitle: string;
+} {
+  const scheduledIds = new Set(sessions.map((s) => s.submateriId));
+  const rank = (id: string) => {
+    const st = statusBySubmateriId[id] ?? "belum";
+    if (st === "bingung") return 0;
+    if (st === "belum") return 1;
+    if (st === "cukup") return 2;
+    return 3;
+  };
+  const nextTopic =
+    [...ALL_SUBMATERI]
+      .filter((item) => !scheduledIds.has(item.id))
+      .sort((a, b) => rank(a.id) - rank(b.id))[0] ?? ALL_SUBMATERI[0];
+
+  const targetSession = sessions.find(
+    (s) => s.dateIso === targetDateIso && !s.completed
+  );
+  if (targetSession) {
+    const nextSessions = sessions.map((s) =>
+      s.id === targetSession.id
+        ? {
+            ...s,
+            submateriId: nextTopic.id,
+            title: nextTopic.title,
+            playlistId: nextTopic.playlistId,
+            playlistName: nextTopic.playlistName,
+          }
+        : s
+    );
+    return {
+      nextSessions,
+      skippedTitle: targetSession.title,
+      pulledTitle: nextTopic.title,
+    };
+  }
+
+  const bucket = buckets.find((b) => b.dateIso === targetDateIso);
+  const newSession: PlannedSession = {
+    id: `${targetDateIso}-pull-${Date.now()}`,
+    dayIndex: bucket?.dayIndex ?? 0,
+    dayLabel: bucket?.dayLabel ?? "Senin",
+    dateIso: targetDateIso,
+    startTime: config.startTime,
+    durationMins: config.sessionDurationMins,
+    submateriId: nextTopic.id,
+    title: nextTopic.title,
+    playlistId: nextTopic.playlistId,
+    playlistName: nextTopic.playlistName,
+    completed: false,
+  };
+  return {
+    nextSessions: [...sessions, newSession],
+    skippedTitle: null,
+    pulledTitle: nextTopic.title,
+  };
+}
+
+/**
+ * Trims targetDateIso down to 1 bite-sized 15-minute review/warmup session
+ * and pushes extra uncompleted sessions forward to the next available day(s).
+ */
+export function makeDayLight15m(
+  sessions: PlannedSession[],
+  targetDateIso: string,
+  buckets: DayScheduleBucket[],
+  config: PlannerConfig
+): { nextSessions: PlannedSession[]; shiftedCount: number } {
+  const dayUncompleted = sessions.filter(
+    (s) => s.dateIso === targetDateIso && !s.completed
+  );
+  if (dayUncompleted.length === 0) {
+    return { nextSessions: sessions, shiftedCount: 0 };
+  }
+
+  const kept = dayUncompleted[0];
+  const toPush = dayUncompleted.slice(1);
+  const targetIdx = buckets.findIndex((b) => b.dateIso === targetDateIso);
+  const afterBuckets =
+    targetIdx >= 0
+      ? [...buckets.slice(targetIdx + 1), ...buckets.slice(0, targetIdx)]
+      : buckets;
+  const available = afterBuckets.filter(
+    (b) =>
+      b.dateIso !== targetDateIso &&
+      (config.restDay === "None" || b.dayLabel !== config.restDay)
+  );
+
+  const pushedIds = new Set(toPush.map((s) => s.id));
+  const baseList = sessions
+    .filter((s) => !pushedIds.has(s.id))
+    .map((s) =>
+      s.id === kept.id
+        ? { ...s, durationMins: 15 }
+        : s
+    );
+
+  if (available.length === 0 || toPush.length === 0) {
+    return { nextSessions: baseList, shiftedCount: 0 };
+  }
+
+  const shifted = toPush.map((s, idx) => {
+    const dest = available[idx % available.length];
+    return {
+      ...s,
+      id: `${dest.dateIso}-light-${idx}-${s.submateriId}`,
+      dayIndex: dest.dayIndex,
+      dayLabel: dest.dayLabel,
+      dateIso: dest.dateIso,
+    };
+  });
+
+  return {
+    nextSessions: [...baseList, ...shifted],
+    shiftedCount: shifted.length,
+  };
+}
+
+/**
+ * Pulls 1 extra priority topic from the next day (or curriculum pool) into targetDateIso.
+ */
+export function pullExtraTopicToDay(
+  sessions: PlannedSession[],
+  targetDateIso: string,
+  buckets: DayScheduleBucket[],
+  config: PlannerConfig,
+  statusBySubmateriId: Record<string, UnderstandingLevel>
+): { nextSessions: PlannedSession[]; pulledTitle: string } {
+  const bucket = buckets.find((b) => b.dateIso === targetDateIso);
+  const existingCount = sessions.filter((s) => s.dateIso === targetDateIso).length;
+  const startTime = addMinutesToTime(
+    config.startTime,
+    existingCount * (config.sessionDurationMins + 10)
+  );
+
+  const targetIdx = buckets.findIndex((b) => b.dateIso === targetDateIso);
+  const nextBuckets = targetIdx >= 0 ? buckets.slice(targetIdx + 1) : [];
+  for (const nb of nextBuckets) {
+    const candidate = sessions.find(
+      (s) => s.dateIso === nb.dateIso && !s.completed
+    );
+    if (candidate) {
+      const nextSessions = sessions.map((s) =>
+        s.id === candidate.id
+          ? {
+              ...s,
+              dayIndex: bucket?.dayIndex ?? s.dayIndex,
+              dayLabel: bucket?.dayLabel ?? s.dayLabel,
+              dateIso: targetDateIso,
+              startTime,
+            }
+          : s
+      );
+      return { nextSessions, pulledTitle: candidate.title };
+    }
+  }
+
+  const usedIds = new Set(sessions.map((s) => s.submateriId));
+  const extra =
+    ALL_SUBMATERI.find(
+      (item) =>
+        !usedIds.has(item.id) &&
+        (statusBySubmateriId[item.id] ?? "belum") !== "paham"
+    ) ?? ALL_SUBMATERI[0];
+
+  const newSession: PlannedSession = {
+    id: `${targetDateIso}-extra-${Date.now()}`,
+    dayIndex: bucket?.dayIndex ?? 0,
+    dayLabel: bucket?.dayLabel ?? "Senin",
+    dateIso: targetDateIso,
+    startTime,
+    durationMins: config.sessionDurationMins,
+    submateriId: extra.id,
+    title: extra.title,
+    playlistId: extra.playlistId,
+    playlistName: extra.playlistName,
+    completed: false,
+  };
+  return { nextSessions: [...sessions, newSession], pulledTitle: extra.title };
 }

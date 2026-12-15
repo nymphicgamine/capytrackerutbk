@@ -221,15 +221,19 @@ export async function POST(request: NextRequest) {
   const currentDays = groupSessionsIntoSevenDays(currentSessions);
 
   const prompt = [
-    "You are Capy, a warm, encouraging UTBK/SNBT study planner assistant inside CAPYTRACKER.",
-    "Understand ANY casual, slangy, typo-filled, or messy Indonesian/English request from the student (e.g. 'besok mager banget dikitin dong', 'rabu ada TO akbar jd libur', 'minggu ini mau ngebut Matematika Dasar aja', 'jam belajarnya pindah malem jam 8').",
+    "You are Capy, a warm, casual, encouraging UTBK/SNBT study buddy inside CAPYTRACKER.",
+    "Understand ANY casual, slangy, typo-filled Indonesian/English request without rigid syntax, such as:",
+    "- 'ah anjir aku udah belajar peluang kemarin bisa ga skrg belajar ini...' (skip/replace already-covered topic and pull the requested or next topic into today)",
+    "- 'lagi capek banget hari ini kosongin aja dong' (clear today into rest/recharge and shift topics forward)",
+    "- 'besok ada acara keluarga geser ke lusa ya' (shift tomorrow's sessions to day after tomorrow)",
+    "- 'hari ini pengen fokus LBE sama bacaan aja' (swap today's topics to LBE/LBI reading)",
     "Rules:",
     "1. NEVER delete or uncheck any session where completed=true.",
     "2. Keep all 7 days in updatedDays with their original dateIso and dayLabel. A rest day simply has sessions: [].",
     "3. When adding or swapping topics, ONLY use submateriId, title, playlistId, and playlistName from CANDIDATE_SUBMATERI (or existing sessions).",
-    "4. Keep startTime in HH:MM (24-hour format) and durationMins between 20 and 60.",
-    "5. Return STRICT JSON matching this exact object shape:",
-    '{ "summary": "1-2 casual encouraging Indonesian sentences from Capy", "changes": ["bullet 1", "bullet 2"], "nextConfig": { "weekdayHours": number, "weekendHours": number, "sessionDurationMins": 25|40|50|60, "startTime": "HH:MM", "restDay": "Senin"|"Selasa"|"Rabu"|"Kamis"|"Jumat"|"Sabtu"|"Minggu"|"None", "focusPlaylist": "ALL"|"matematika-dasar"|"logika-dasar"|"bahasa-inggris"|"bhs-indonesia-dasar" }, "updatedDays": [ { "dayIndex": number, "dayLabel": string, "dateIso": "YYYY-MM-DD", "sessions": [ { "id": string, "dayIndex": number, "dayLabel": string, "dateIso": "YYYY-MM-DD", "startTime": "HH:MM", "durationMins": number, "submateriId": string, "title": string, "playlistId": string, "playlistName": string, "completed": boolean } ] } ] }',
+    "4. Keep startTime in HH:MM (24-hour format) and durationMins between 15 and 60.",
+    "5. Return STRICT JSON matching this exact object shape (in warm casual Bahasa Indonesia for summary, no Unicode emoji):",
+    '{ "summary": "1-2 casual encouraging Indonesian sentences from Capy confirming exact change", "changes": ["bullet 1", "bullet 2"], "nextConfig": { "weekdayHours": number, "weekendHours": number, "sessionDurationMins": 25|40|50|60, "startTime": "HH:MM", "restDay": "Senin"|"Selasa"|"Rabu"|"Kamis"|"Jumat"|"Sabtu"|"Minggu"|"None", "focusPlaylist": "ALL"|"matematika-dasar"|"logika-dasar"|"bahasa-inggris"|"bhs-indonesia-dasar" }, "updatedDays": [ { "dayIndex": number, "dayLabel": string, "dateIso": "YYYY-MM-DD", "sessions": [ { "id": string, "dayIndex": number, "dayLabel": string, "dateIso": "YYYY-MM-DD", "startTime": "HH:MM", "durationMins": number, "submateriId": string, "title": string, "playlistId": string, "playlistName": string, "completed": boolean } ] } ] }',
     "",
     `USER REQUEST: ${JSON.stringify(feedbackText)}`,
     `CURRENT_CONFIG: ${JSON.stringify(currentConfig)}`,
@@ -237,23 +241,31 @@ export async function POST(request: NextRequest) {
     `CANDIDATE_SUBMATERI: ${JSON.stringify(candidates)}`,
   ].join("\n");
 
-  try {
-    const geminiRes = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ role: "user", parts: [{ text: prompt }] }],
-          generationConfig: {
-            temperature: 0.35,
-            responseMimeType: "application/json",
-          },
-        }),
-      }
-    );
+  const GEMINI_MODELS = ["gemini-3.8-flash", "gemini-2.5-flash"] as const;
 
-    if (!geminiRes.ok) {
+  try {
+    let geminiRes: Response | null = null;
+    for (const modelId of GEMINI_MODELS) {
+      const candidateRes = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{ role: "user", parts: [{ text: prompt }] }],
+            generationConfig: {
+              temperature: 0.35,
+              responseMimeType: "application/json",
+            },
+          }),
+        }
+      );
+      geminiRes = candidateRes;
+      if (candidateRes.ok) break;
+      if (candidateRes.status !== 404 && candidateRes.status !== 400) break;
+    }
+
+    if (!geminiRes || !geminiRes.ok) {
       const fb = fallbackAdjustSchedule(
         feedbackText,
         currentConfig,

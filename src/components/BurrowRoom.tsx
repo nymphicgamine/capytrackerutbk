@@ -52,60 +52,62 @@ interface BurrowRoomProps {
   userSources?: QuestionSourceRow[];
   submateriProgress?: Record<string, UserSubmateriProgressRow>;
   chatSchemaReady?: boolean;
+  todayHabitsDone?: number;
+  todayStudyMinutes?: number;
 }
 
 const CABIN_HOTSPOTS: CabinHotspot[] = [
   {
     id: "feynman-tutor",
     href: "/feynman-tutor",
-    title: "Feynman AI Tutor",
-    objectLabel: "Hearth Corner",
-    hint: "Explain UTBK concepts by the fire — unlocks Phase 4.",
+    title: "Tutor AI Feynman",
+    objectLabel: "Sudut Perapian",
+    hint: "Jelaskan konsep UTBK di dekat perapian — hadir di Fase 4.",
     positionClass: "top-[55%] left-[21%]",
     icon: "mic",
   },
   {
     id: "bank-materi",
-    href: "/bank-materi",
+    href: "/materials",
     title: "Bank Materi",
-    objectLabel: "Oak Bookshelf",
-    hint: "UTBK syllabus scrolls, notes & friend study gifts.",
+    objectLabel: "Rak Buku Ek",
+    hint: "Kurikulum lengkap Bagian A–H, playlist Alternatifa.Project & kiriman teman.",
     positionClass: "top-[38%] left-[41%]",
     icon: "books",
   },
   {
     id: "study-map",
     href: "/study-map",
-    title: "Study Map",
-    objectLabel: "Rainy Window",
-    hint: "Explore all 7 UTBK/SNBT subtest quest islands.",
+    title: "Peta Belajar",
+    objectLabel: "Jendela Hujan",
+    hint: "Dashboard progres TPS vs LBM, langkah berikutnya & peta Bagian A–H.",
     positionClass: "top-[37%] left-[72%]",
     icon: "map",
   },
   {
     id: "question-bank",
     href: "/question-bank",
-    title: "Question Bank & Exam",
-    objectLabel: "Study Desk",
-    hint: "Practice drills & timed CBT UTBK tryout battles.",
+    title: "Bank Soal & Ujian",
+    objectLabel: "Meja Belajar",
+    hint: "Latihan soal terarah & simulasi CBT UTBK berwaktu.",
     positionClass: "top-[71%] left-[70%]",
     icon: "sword",
   },
   {
     id: "habits",
     href: "/habits",
-    title: "Daily Study Habits",
-    objectLabel: "Steaming Tea",
-    hint: "Pomodoro timer & daily streak habits — unlocks Phase 3.",
+    title: "Kebiasaan Belajar",
+    objectLabel: "Teh Hangat",
+    hint: "Timer Pomodoro & target harian — hadir di Fase 3.",
     positionClass: "top-[66%] left-[78%]",
     icon: "tea",
   },
   {
     id: "capybara-shop",
     href: "/capybara-shop",
-    title: "My Capybara & Shop",
-    objectLabel: "Woven Rug",
-    hint: "Blind Box accessories & room items — unlocks Phase 5.",
+    title: "Capybara & Toko",
+    objectLabel: "Karpet Rajut",
+    hint: "Aksesori Capybara & dekorasi kabin — hadir di Fase 5.",
     positionClass: "top-[77%] left-[33%]",
     icon: "gift",
   },
@@ -136,6 +138,8 @@ export function BurrowRoom({
   userSources = [],
   submateriProgress = {},
   chatSchemaReady = false,
+  todayHabitsDone = 0,
+  todayStudyMinutes = 0,
 }: BurrowRoomProps) {
   const { profile, progression, capybara, friendsSchemaReady, unreadSharedCount } = data;
   const greetingName =
@@ -626,19 +630,19 @@ export function BurrowRoom({
   const selfIsChatBubble = Boolean(chatBubbles[profile.id]);
 
   return (
-    <div className="space-y-4">
+    <div className="min-w-0 space-y-3.5">
       {/* Main 2.5D Isometric Rainy-Night Cabin Panel */}
       <section className="pixel-box overflow-visible">
         {/* Compact Cabin Header */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5 border-b-3 border-[#3b261c] bg-[#3b261c] px-4 py-2.5 text-[#fffdf9]">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-b-2 border-[#3B2314] bg-[#2D1B10] px-4 py-2.5 text-[#fffdf9]">
           <div className="flex items-center gap-2.5">
-            <h1 className="font-pixel text-xs sm:text-sm text-[#ffd166]">
+            <h1 className="font-pixel text-xs sm:text-sm text-[#E9A825]">
               THE BURROW
             </h1>
             {isInvisible ? (
-              <span className="inline-flex items-center gap-1.5 border border-[#8c583a] bg-[#261710] px-2 py-0.5 text-[11px] font-semibold text-[#ffd166]">
+              <span className="inline-flex items-center gap-1.5 border border-[#8c583a] bg-[#261710] px-2 py-0.5 text-[11px] font-semibold text-[#E9A825]">
                 <PixelIcon name="eyeOff" className="h-3.5 w-3.5" />
-                <span>Invisible Mode • Solo Focus</span>
+                <span>Mode Tak Terlihat • Fokus Mandiri</span>
               </span>
             ) : (
               <span className="hidden sm:inline-block border border-[#8c583a] bg-[#261710] px-2 py-0.5 text-[11px] font-semibold text-[#faf3e6]">
@@ -651,7 +655,7 @@ export function BurrowRoom({
             <div className="inline-flex items-center gap-1.5 border-2 border-[#8c583a] bg-[#261710] px-2 py-1">
               <PixelIcon name="speech" className="h-3.5 w-3.5" />
               <label htmlFor="burrow-status-select" className="sr-only">
-                Cabin speech status
+                Status belajar di kabin
               </label>
               <select
                 id="burrow-status-select"
@@ -677,12 +681,12 @@ export function BurrowRoom({
               aria-pressed={showLabels}
               className={`pixel-btn inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold cursor-pointer ${
                 showLabels
-                  ? "bg-[#ffd166] text-[#2a1810]"
+                  ? "bg-[#E9A825] text-[#2D1B10]"
                   : "bg-[#523424] text-[#faf3e6] hover:bg-[#66412d]"
               }`}
             >
               <PixelIcon name="tag" className="h-3.5 w-3.5" />
-              <span>{showLabels ? "Hide Labels" : "Show Labels"}</span>
+              <span>{showLabels ? "Sembunyikan Label" : "Tampilkan Label"}</span>
             </button>
 
             <FriendsPopover
@@ -717,7 +721,7 @@ export function BurrowRoom({
             return (
               <Link
                 key={spot.id}
-                href={hasGiftBadge ? "/bank-materi?tab=shared" : spot.href}
+                href={hasGiftBadge ? "/materials?tab=shared" : spot.href}
                 aria-label={`${spot.title} (${spot.objectLabel})`}
                 onMouseEnter={() => setHoveredSpot(spot)}
                 onFocus={() => setHoveredSpot(spot)}
@@ -843,18 +847,48 @@ export function BurrowRoom({
                 <span>{hoveredSpot.hint}</span>
               </p>
             ) : isInvisible ? (
-              <p className="truncate text-[#ffd166]">
-                Invisible Mode • Solo Focus — click floor or use WASD/Arrows to
-                walk
+              <p className="truncate text-[#E9A825]">
+                Mode Tak Terlihat • Fokus Mandiri — klik lantai atau tombol WASD/Panah untuk berjalan
               </p>
             ) : (
               <p className="truncate text-[#e6d5bc]">
-                Click floor or press WASD/Arrows to walk ·{" "}
+                Klik lantai atau tekan WASD/Panah untuk berjalan ·{" "}
                 {onlineFriends.length > 0
-                  ? `${onlineFriends.length} friend${onlineFriends.length === 1 ? "" : "s"} online`
-                  : "Solo cozy session"}
+                  ? `${onlineFriends.length} teman sedang online`
+                  : "Sesi belajar mandiri yang hangat"}
               </p>
             )}
+          </div>
+        </div>
+      </section>
+
+      {/* Compact Daily Summary Strip */}
+      <section className="pixel-box p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="min-w-0 flex-1 space-y-1">
+            <h2 className="font-pixel text-[10px] text-[#D97724]">
+              RINGKASAN HARIAN THE BURROW
+            </h2>
+            <p className="text-xs text-[var(--ink-muted)]">
+              Kebiasaan hari ini: <strong>{todayHabitsDone}/4</strong> • Fokus:{" "}
+              <strong>{todayStudyMinutes} mnt</strong> / target{" "}
+              {profile.daily_study_target_mins} mnt • Streak:{" "}
+              <strong>{progression.streak} hari</strong>
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Link
+              href="/habits"
+              className="pixel-btn inline-flex items-center gap-1.5 bg-[#3A7D44] px-2.5 py-1.5 text-xs font-bold text-[#FFFDF9]"
+            >
+              <span>Mulai Kebiasaan</span>
+            </Link>
+            <Link
+              href="/study-map"
+              className="pixel-btn inline-flex items-center gap-1.5 bg-[#FAF3E6] px-2.5 py-1.5 text-xs font-bold text-[#2D1B10] rpg-subcard"
+            >
+              <span>Peta Belajar</span>
+            </Link>
           </div>
         </div>
       </section>
