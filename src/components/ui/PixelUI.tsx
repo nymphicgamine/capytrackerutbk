@@ -98,9 +98,9 @@ export function PixelCard({
 }: PixelCardProps) {
   const boxClass = variant === "dark" ? "pixel-box-dark" : "pixel-box";
   return (
-    <section className={`${boxClass} min-w-0 p-3 space-y-2.5 ${className}`}>
+    <section className={`${boxClass} min-w-0 p-4 sm:p-5 space-y-3.5 ${className}`}>
       {(title || badge) && (
-        <header className="flex flex-wrap items-start justify-between gap-2 border-b border-[#5C4033]/35 pb-2.5">
+        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[#5C4033]/18 pb-3">
           <div className="min-w-0 flex-1">
             {title && (
               <h2 className="font-pixel text-[11px] sm:text-xs leading-relaxed break-words">
@@ -109,8 +109,8 @@ export function PixelCard({
             )}
             {subtitle && (
               <p
-                className={`mt-0.5 text-xs ${
-                  variant === "dark" ? "text-[#f3dfb9]" : "text-[var(--ink-muted)]"
+                className={`mt-1 text-xs ${
+                  variant === "dark" ? "text-[#f3dfb9]/85" : "text-[var(--ink-muted)]"
                 }`}
               >
                 {subtitle}
@@ -136,15 +136,15 @@ export function PixelBadge({
   children: React.ReactNode;
 }) {
   const tones = {
-    amber: "bg-[#f6d089] text-[#3b2314] border-[#8b5a2b]",
-    moss: "bg-[#c7e6cb] text-[#1e4624] border-[#396a40]",
-    berry: "bg-[#f8c4b8] text-[#5e1b0d] border-[#9e341e]",
-    wood: "bg-[#e5cfb0] text-[#3b2314] border-[#5c3a21]",
-    sky: "bg-[#c8e2f0] text-[#1a3e54] border-[#3b6985]",
+    amber: "bg-[#f8e4be] text-[#4a2e16] border-[#c49a5c]/70",
+    moss: "bg-[#dcefdc] text-[#1e4624] border-[#5f9667]/60",
+    berry: "bg-[#fad8d0] text-[#6b2011] border-[#c46b57]/60",
+    wood: "bg-[#ede0cc] text-[#3b2314] border-[#967354]/55",
+    sky: "bg-[#d9ebf5] text-[#1a3e54] border-[#5f92b0]/60",
   };
   return (
     <span
-      className={`inline-flex items-center gap-1 whitespace-nowrap shrink-0 border-2 px-1.5 py-0.5 font-pixel text-[9px] leading-tight ${tones[tone]}`}
+      className={`inline-flex items-center gap-1 whitespace-nowrap shrink-0 border px-1.5 py-0.5 font-pixel text-[8px] leading-tight ${tones[tone]}`}
     >
       {children}
     </span>
@@ -184,7 +184,7 @@ export function PixelProgressBar({
         aria-valuenow={value}
         aria-valuemin={0}
         aria-valuemax={safeMax}
-        className="h-4 w-full border-2 border-[#3b2314] bg-[#ead7b5] p-0.5"
+        className="h-3 w-full border border-[#3b2314]/70 bg-[#ead7b5]/80 p-0.5"
       >
         <div
           className={`h-full transition-all duration-300 ${fillColors[tone]}`}

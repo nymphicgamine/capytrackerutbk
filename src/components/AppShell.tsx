@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { AlertTriangle, ChevronDown, MessageSquarePlus, Palette, ShieldCheck, SlidersHorizontal, Sparkles, Volume2 } from "lucide-react";
+import { ChevronDown, MessageSquarePlus, Palette, ShieldCheck, SlidersHorizontal, Sparkles, Volume2 } from "lucide-react";
 import { playSfx } from "@/lib/sfx";
 import { resolveProfileUsername } from "@/lib/username";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
@@ -354,58 +354,47 @@ export function AppShell({
               )}
             </div>
 
-            <div className="focus-hide border-2 border-[#8c583a] bg-[#1e120a] px-2 py-0.5 text-xs">
-              <span className="font-pixel text-[9px] text-[#E9A825]">
+            {/* Single unified minimalist stats strip */}
+            <div className="focus-hide inline-flex items-center divide-x divide-[#8c583a]/40 border border-[#8c583a]/60 bg-[#1e120a]/90 text-xs">
+              <span className="px-2 py-1 font-pixel text-[9px] text-[#E9A825]">
                 LV.{progression.level}
+                <span className="ml-1 font-retro text-xs text-[#fffdf9]/85">
+                  {progression.xp}/{nextLevelXp}
+                </span>
               </span>
-              <span className="ml-1.5 font-retro text-sm text-[#fffdf9]">
-                {progression.xp}/{nextLevelXp} XP
-              </span>
-            </div>
-
-            <div
-              title="Koin Belajar"
-              className="focus-hide inline-flex items-center gap-1 border-2 border-[#3B2314] bg-[#FAF3E6] px-2 py-0.5 text-xs font-bold text-[#2D1B10]"
-            >
-              <PixelIcon name="coin" className="h-3.5 w-3.5" />
-              <span className="font-retro text-sm leading-none">
+              <span
+                title="Koin Belajar"
+                className="inline-flex items-center gap-1 px-2 py-1 font-retro text-sm text-[#FAF3E6]"
+              >
+                <PixelIcon name="coin" className="h-3 w-3" />
                 {progression.coins}
               </span>
-            </div>
-
-            <div
-              title="Rentetan Hari Belajar"
-              className="focus-hide inline-flex items-center gap-1 border-2 border-[#3B2314] bg-[#FAF3E6] px-2 py-0.5 text-xs font-bold text-[#2D1B10]"
-            >
-              <PixelIcon name="flame" className="h-3.5 w-3.5" />
-              <span className="font-retro text-sm leading-none">
+              <span
+                title="Rentetan Hari Belajar"
+                className="inline-flex items-center gap-1 px-2 py-1 font-retro text-sm text-[#FAF3E6]"
+              >
+                <PixelIcon name="flame" className="h-3 w-3" />
                 {progression.streak}hr
-              </span>
-            </div>
-
-            <div
-              title="Target Belajar Harian"
-              className="focus-hide hidden sm:inline-flex items-center gap-1 border-2 border-[#3A7D44] bg-[#e7f6e9] px-2 py-0.5 text-xs font-bold text-[#173a1d]"
-            >
-              <PixelIcon name="target" className="h-3.5 w-3.5" />
-              <span className="font-retro text-sm leading-none">
-                {profile.daily_study_target_mins}m/hari
               </span>
             </div>
           </div>
         </div>
 
-        {/* Live H-Days UTBK Countdown Strip */}
-        <div className="border-t-2 border-[var(--header-border)] bg-[var(--header-strip-bg)] transition-colors">
-          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-3 py-1 text-[11px]">
-            <div className="flex items-center gap-1.5 text-[#faf3e6]">
+        {/* Minimalist Countdown & Dev Status Strip */}
+        <div className="border-t border-[var(--header-border)]/70 bg-[var(--header-strip-bg)] transition-colors">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-1 text-[11px]">
+            <Link
+              href="/settings"
+              title="Ubah target tanggal UTBK"
+              className="inline-flex items-center gap-1.5 text-[#faf3e6]/90 hover:text-[#E9A825] transition-colors"
+            >
               <PixelIcon name="calendar" className="h-3.5 w-3.5" />
-              <span className="font-semibold">{countdown.reminderText}</span>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-medium">{countdown.reminderText}</span>
+            </Link>
+            <div className="flex items-center gap-2.5">
               <span
                 title="CapyTracker sedang dalam tahap pengembangan aktif (Phase 3 dari 5)"
-                className="inline-flex items-center gap-1 border border-[#E9A825]/70 bg-[#3B2314] px-1.5 py-0.5 font-pixel text-[8px] text-[#E9A825]"
+                className="font-pixel text-[8px] text-[#E9A825]/90"
               >
                 DEV PHASE 3/5
               </span>
@@ -415,33 +404,24 @@ export function AppShell({
                   setFeedbackCategory("bug");
                   setFeedbackOpen(true);
                 }}
-                className="font-pixel text-[8px] text-[#ffcf99] underline hover:text-[#fffdf9] cursor-pointer"
+                className="text-[11px] font-semibold text-[#e8d6bc] underline underline-offset-2 hover:text-[#fffdf9] cursor-pointer"
               >
-                LAPOR KENDALA
+                Lapor Kendala
               </button>
-              <span className="hidden md:inline text-[11px] text-[#e8d6bc]">
-                • UTBK-SNBT 2027: 160 Soal • 195 Menit
-              </span>
-              <Link
-                href="/settings"
-                className="font-pixel text-[8px] text-[#E9A825] underline hover:text-[#fffdf9]"
-              >
-                {countdown.isUnset ? "ATUR TANGGAL" : "UBAH TARGET"}
-              </Link>
             </div>
           </div>
         </div>
       </header>
 
-      {/* Main Content + Sidebar */}
-      <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col lg:flex-row gap-3.5 px-3 py-3.5">
+      {/* Main Content + Minimalist Sidebar */}
+      <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col lg:flex-row gap-5 px-4 py-5">
         <aside
           className={`${
             mobileNavOpen ? "block" : "hidden"
-          } lg:block w-full lg:w-56 shrink-0`}
+          } lg:block w-full lg:w-52 shrink-0`}
         >
-          <div className="pixel-box p-2.5 space-y-2.5">
-            <nav aria-label="Navigasi CAPYTRACKER" className="space-y-1">
+          <div className="pixel-box p-3 space-y-3">
+            <nav aria-label="Navigasi CAPYTRACKER" className="space-y-0.5">
               {NAV_DESTINATIONS.map((item) => {
                 const effectivePath = pendingHref ?? pathname;
                 const isActive =
@@ -458,14 +438,14 @@ export function AppShell({
                       if (pathname !== item.href) setPendingHref(item.href);
                       setMobileNavOpen(false);
                     }}
-                    className={`nav-link-spring flex items-center justify-between gap-2 border px-2.5 py-1.5 text-xs font-bold ${
+                    className={`nav-link-spring flex items-center justify-between gap-2 px-2.5 py-2 text-xs font-semibold ${
                       isActive
-                        ? "border-2 border-[#3B2314] bg-[#D97724] text-[#FFFDF9] shadow-[0_2px_0_0_#3B2314]"
-                        : "rpg-subcard border-[#5C4033]/50 bg-[#FAF3E6] text-[#2D1B10] hover:border-[#3B2314] hover:bg-[#FFFDF9]"
+                        ? "border border-[#3B2314] bg-[#D97724] text-[#FFFDF9] font-bold shadow-[0_2px_0_0_#3B2314]"
+                        : "border border-transparent text-[var(--ink-primary)] hover:bg-[var(--bg-card-warm)]"
                     }`}
                   >
-                    <span className="flex min-w-0 items-center gap-2 truncate">
-                      <PixelIcon name={item.icon} className="h-3.5 w-3.5 shrink-0" />
+                    <span className="flex min-w-0 items-center gap-2.5 truncate">
+                      <PixelIcon name={item.icon} className="h-3.5 w-3.5 shrink-0 opacity-90" />
                       <span className="truncate">{item.label}</span>
                     </span>
                     {isLoadingTarget && (
@@ -490,17 +470,7 @@ export function AppShell({
               })}
             </nav>
 
-            <div className="border-t-2 border-[#eadcc2]/60 pt-2.5 space-y-2">
-              <div className="rpg-subcard border border-[#D97724]/55 bg-[#FAF3E6] p-2 text-[11px] leading-snug text-[#2D1B10]">
-                <p className="flex items-center gap-1 font-pixel text-[8px] text-[#D97724]">
-                  <AlertTriangle className="h-3 w-3 shrink-0" />
-                  <span>DEVELOPMENT PHASE 3/5</span>
-                </p>
-                <p className="mt-1 opacity-90">
-                  Tahap dev — laporkan bug lewat tombol di bawah.
-                </p>
-              </div>
-
+            <div className="border-t border-[#5C4033]/18 pt-2.5 space-y-1.5">
               {data.isAdmin && (
                 <Link
                   href="/admin"
@@ -509,63 +479,62 @@ export function AppShell({
                     playSfx("nav");
                     setMobileNavOpen(false);
                   }}
-                  className={`nav-link-spring flex items-center justify-between gap-2 border-2 px-2.5 py-1.5 text-xs font-bold ${
+                  className={`nav-link-spring flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs font-bold ${
                     pathname === "/admin"
-                      ? "border-[#3B2314] bg-[#3A7D44] text-[#FFFDF9]"
-                      : "border-[#3A7D44] bg-[#e7f6e9] text-[#173a1d] hover:bg-[#d5f0d9]"
+                      ? "border border-[#3B2314] bg-[#3A7D44] text-[#FFFDF9]"
+                      : "border border-[#3A7D44]/50 bg-[#e7f6e9]/80 text-[#173a1d] hover:bg-[#d5f0d9]"
                   }`}
                 >
                   <span className="flex items-center gap-2 truncate">
                     <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-                    <span className="truncate">Panel Admin (/admin)</span>
+                    <span className="truncate">Panel Admin</span>
                   </span>
                   <span className="font-pixel text-[8px] shrink-0">DEV</span>
                 </Link>
               )}
 
-              <PixelButton
-                type="button"
-                variant="secondary"
-                size="sm"
-                className="w-full"
-                onClick={() => {
-                  setFeedbackCategory("bug");
-                  setFeedbackOpen(true);
-                }}
-              >
-                <MessageSquarePlus className="h-3.5 w-3.5 shrink-0" />
-                <span>LAPOR KENDALA / SARAN</span>
-              </PixelButton>
+              <div className="flex items-center justify-between gap-2 px-1 pt-0.5 text-[11px] font-semibold">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFeedbackCategory("bug");
+                    setFeedbackOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1 text-[var(--ink-muted)] hover:text-[#D97724] cursor-pointer transition-colors"
+                >
+                  <MessageSquarePlus className="h-3.5 w-3.5 shrink-0" />
+                  <span>Kritik &amp; Saran</span>
+                </button>
 
-              <PixelButton
-                type="button"
-                variant="danger"
-                size="sm"
-                className="w-full"
-                onClick={() => setLogoutModalOpen(true)}
-              >
-                KELUAR AKUN
-              </PixelButton>
+                <button
+                  type="button"
+                  onClick={() => setLogoutModalOpen(true)}
+                  className="text-[#c84b31] hover:underline cursor-pointer"
+                >
+                  Keluar
+                </button>
+              </div>
 
-              <a
-                href="https://instagram.com/yayi.kha"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="focus-hide rpg-subcard flex items-center justify-center gap-1.5 border border-[#e3d2b4] bg-[#faf3e6] px-2 py-1 text-[11px] font-semibold text-[#6e4e37] transition-colors hover:border-[#3b261c] hover:text-[#2a1810]"
-              >
-                <PixelIcon name="instagram" className="h-3.5 w-3.5" />
-                <span>dibuat oleh @yayi.kha</span>
-              </a>
-
-              <a
-                href="https://x.com/secangkirkoopie"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="focus-hide rpg-subcard flex items-center justify-center gap-1.5 border border-[#e3d2b4] bg-[#faf3e6] px-2 py-1 text-[11px] font-semibold text-[#6e4e37] transition-colors hover:border-[#3b261c] hover:text-[#2a1810]"
-              >
-                <span className="font-pixel text-[9px]">X</span>
-                <span>twitter @secangkirkoopie</span>
-              </a>
+              <div className="focus-hide flex items-center justify-center gap-2 pt-1 text-[10px] text-[var(--ink-muted)]/85">
+                <a
+                  href="https://instagram.com/yayi.kha"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 hover:text-[var(--ink-primary)] transition-colors"
+                >
+                  <PixelIcon name="instagram" className="h-3 w-3" />
+                  <span>@yayi.kha</span>
+                </a>
+                <span>•</span>
+                <a
+                  href="https://x.com/secangkirkoopie"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="hover:text-[var(--ink-primary)] transition-colors"
+                >
+                  X @secangkirkoopie
+                </a>
+              </div>
             </div>
           </div>
         </aside>
