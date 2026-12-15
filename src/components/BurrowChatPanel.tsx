@@ -34,6 +34,27 @@ interface BurrowChatPanelProps {
   onPrivateMessageAdded: (msg: ChatMessageRow) => void;
 }
 
+const CABIN_RETENTION_MS = 48 * 60 * 60 * 1000;
+
+function getChatDayKey(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "unknown";
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+}
+
+function formatChatDayLabel(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const now = new Date();
+  const todayKey = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
+  const yest = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  const yestKey = `${yest.getFullYear()}-${yest.getMonth() + 1}-${yest.getDate()}`;
+  const key = getChatDayKey(iso);
+  if (key === todayKey) return "Hari Ini";
+  if (key === yestKey) return "Kemarin";
+  return d.toLocaleDateString("id-ID", { day: "numeric", month: "short" });
+}
+
 export function BurrowChatPanel({
   userId,
   senderName,
@@ -90,8 +111,16 @@ export function BurrowChatPanel({
     );
   }, [privateMessages, selectedFriendId, userId]);
 
+  const recentCabinMessages = useMemo(() => {
+    const cutoff = Date.now() - CABIN_RETENTION_MS;
+    return cabinMessages.filter((m) => {
+      const ts = Date.parse(m.created_at);
+      return Number.isNaN(ts) || ts >= cutoff;
+    });
+  }, [cabinMessages]);
+
   const displayedMessages =
-    activeTab === "cabin" ? cabinMessages : activeDmMessages;
+    activeTab === "cabin" ? recentCabinMessages : activeDmMessages;
 
   // Auto-scroll to latest message when switching tabs or receiving messages
   useEffect(() => {
@@ -342,6 +371,11 @@ export function BurrowChatPanel({
         </div>
 
         <div className="flex items-center gap-2 text-[11px] text-[#e6d5bc]">
+          {activeTab === "cabin" && schemaReady && (
+            <span className="border border-[#8c583a]/70 bg-[#261710] px-2 py-0.5 text-[10px] text-[#e6d5bc]">
+              Riwayat 48 jam (auto-reset)
+            </span>
+          )}
           {!schemaReady && (
             <span className="border border-[#ffd166] bg-[#261710] px-2 py-0.5 text-[10px] text-[#ffd166]">
               Live-only (run phase2_complete_migration.sql for history)
@@ -369,7 +403,7 @@ export function BurrowChatPanel({
       </div>
 
       {/* Scrollable Persistent Message History */}
-      <div className="max-h-60 overflow-y-auto bg-[#fffdf9] p-3 space-y-2.5">
+      <div className="max-h-72 overflow-y-auto bg-[#fffdf9] p-3 space-y-2.5">
         {activeTab === "cabin" && isInvisible ? (
           <div className="flex items-center gap-2 border-2 border-[#eadcc2] bg-[#faf3e6] p-3 text-xs text-[#6e4e37]">
             <PixelIcon name="eyeOff" className="h-4 w-4 shrink-0" />
@@ -390,8 +424,12 @@ export function BurrowChatPanel({
               : `Belum ada DM dengan ${selectedFriend?.display_name ?? "teman"}. Mulai obrolan belajar!`}
           </p>
         ) : (
-          displayedMessages.map((msg) => {
+          displayedMessages.map((msg, idx) => {
             const isMine = msg.sender_id === userId;
+            const prevMsg = idx > 0 ? displayedMessages[idx - 1] : null;
+            const showDayDivider =
+              !prevMsg || getChatDayKey(prevMsg.created_at) !== getChatDayKey(msg.created_at);
+            const dayLabel = showDayDivider ? formatChatDayLabel(msg.created_at) : "";
             const timeLabel = new Date(msg.created_at).toLocaleTimeString([], {
               hour: "2-digit",
               minute: "2-digit",
@@ -399,10 +437,20 @@ export function BurrowChatPanel({
             const isSaved = Boolean(savedCardIds[msg.id]);
 
             return (
-              <div
-                key={msg.id}
-                className={`flex flex-col ${isMine ? "items-end" : "items-start"}`}
-              >
+              <React.Fragment key={msg.id}>
+                {showDayDivider && dayLabel && (
+                  <div className="flex justify-center py-0.5">
+                    <span
+                      suppressHydrationWarning
+                      className="border border-[#5C4033]/30 bg-[#FAF3E6] px-2.5 py-0.5 text-[10px] font-bold text-[#6e4e37]"
+                    >
+                      {dayLabel}
+                    </span>
+                  </div>
+                )}
+                <div
+                  className={`flex flex-col ${isMine ? "items-end" : "items-start"}`}
+                >
                 <div
                   className={`max-w-[85%] border-2 border-[#3b261c] px-3 py-2 text-xs shadow-[0_2px_0_0_#3b261c] ${
                     isMine
@@ -492,6 +540,7 @@ export function BurrowChatPanel({
                   )}
                 </div>
               </div>
+              </React.Fragment>
             );
           })
         )}

@@ -30,12 +30,14 @@ export default async function BurrowHomePage() {
   try {
     const supabase = await createSupabaseServerClient();
     const todayIso = getTodayIsoLocal();
+    const cabinCutoffIso = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
     const [cabinRes, dmRes, sourcesRes, progressRes, habitRes] = await Promise.all([
       supabase
         .from("cabin_messages")
         .select("*")
+        .gte("created_at", cabinCutoffIso)
         .order("created_at", { ascending: false })
-        .limit(30),
+        .limit(100),
       supabase
         .from("private_messages")
         .select("*")

@@ -324,5 +324,31 @@ create policy "app_events_delete_own"
   on public.app_events for delete to authenticated
   using (user_id = (select auth.uid()));
 
+-- 6. CABIN CHAT AUTO-RESET EVERY 2 DAYS (48 HOURS)
+-- shortcut: trigger purges old rows on new inserts (plus 48h query filter on read), upgrade to pg_cron if exact background deletion is needed
+create or replace function public.purge_old_cabin_messages()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  delete from public.cabin_messages
+  where created_at < now() - interval '2 days';
+  return null;
+end;
+$$;
+
+do $$
+begin
+  if to_regclass('public.cabin_messages') is not null then
+    drop trigger if exists trg_purge_old_cabin_messages on public.cabin_messages;
+    create trigger trg_purge_old_cabin_messages
+      after insert on public.cabin_messages
+      for each statement execute function public.purge_old_cabin_messages();
+  end if;
+end;
+$$;
+
 -- Refresh PostgREST schema cache
 notify pgrst, 'reload schema';
