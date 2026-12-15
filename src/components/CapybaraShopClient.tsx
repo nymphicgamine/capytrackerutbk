@@ -418,7 +418,6 @@ export function CapybaraShopClient({
       {/* Header Card */}
       <PixelCard
         title="CAPYBARA, TOKO BLIND BOX & KEBUN TUMBUH"
-        subtitle="Dandani Capybara kesayanganmu, buka kotak kejutan dengan Koin Belajar, dan tumbuhkan kebun dari kebiasaan harian."
         badge={
           <PixelBadge tone="amber">
             <Coins className="h-3.5 w-3.5" />
@@ -438,7 +437,7 @@ export function CapybaraShopClient({
       {/* 1. DRESSING ROOM (MULTI-SLOT) */}
       <PixelCard
         title="1. RUANG GANTI CAPYBARA (MULTI-SLOT)"
-        subtitle="Pakai Topi, Pakaian, Properti, Wajah/Aura & Bulu bersamaan. Beli langsung pakai CP atau buka Blind Box!"
+        subtitle="Pakai 5 slot bersamaan — beli pakai CP atau Blind Box."
         badge={<PixelBadge tone="moss">{loadout.unlocked.length}/{CAPY_COSMETICS.length} MILIK</PixelBadge>}
       >
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
@@ -587,7 +586,6 @@ export function CapybaraShopClient({
       {/* 2. BLIND BOX SHOP */}
       <PixelCard
         title="2. TOKO BLIND BOX"
-        subtitle="Buka kotak kejutan untuk membuka warna bulu, jaket almamater, dan aksesori langka. Item duplikat otomatis mengembalikan 50% koin!"
         badge={<PixelBadge tone="amber">REFUND 50% DUPLIKAT</PixelBadge>}
       >
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -641,7 +639,7 @@ export function CapybaraShopClient({
       {/* 3. GROWTH GARDEN */}
       <PixelCard
         title="3. KEBUN TUMBUH (GROWTH GARDEN)"
-        subtitle="Setiap kebiasaan harian yang selesai menyiram pot tanamanmu: Benih (0–1) -> Tunas (2–3) -> Mekar (4+)."
+        subtitle="Benih (0–1) → Tunas (2–3) → Mekar (4+)."
         badge={
           <div className="flex items-center gap-2">
             <PixelBadge tone="moss">{completedHabitsTotal} SIRAMAN KEBIASAAN</PixelBadge>

@@ -111,7 +111,7 @@ export function FeedbackModal({
         <p className="flex items-start gap-1.5 text-[var(--ink-muted)] leading-relaxed">
           <MessageSquarePlus className="h-3.5 w-3.5 shrink-0 text-[#D97724] mt-0.5" />
           <span>
-            CAPYTRACKER sedang berada pada <strong>tahap development (Phase 3/5)</strong> untuk UTBK-SNBT 2027. Laporkan bug, kendala sinkronisasi, atau saranmu agar langsung masuk ke inbox developer.
+            <strong>Dev Phase 3/5</strong> — laporkan bug, kendala, atau saranmu langsung ke developer.
           </span>
         </p>
 

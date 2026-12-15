@@ -23,7 +23,6 @@ export function StudyMapClient({
   return (
     <PixelCard
       title="PETA KURIKULUM BAGIAN A–H"
-      subtitle="Pilih distrik Bagian A–H untuk langsung membuka submateri dan playlist video di Bank Materi."
       badge={
         <PixelBadge tone="moss">
           {analytics.totalStats.completed} / {analytics.totalStats.total} SELESAI

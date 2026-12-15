@@ -608,7 +608,7 @@ export function QuestionBankClient({
       {view === "gallery" && (
         <PixelCard
           title="MY STUDY MATERIALS GALLERY"
-          subtitle="Upload your own PDF, image, CSV/JSON, or study notes to generate grounded UTBK questions."
+          subtitle="Unggah PDF, gambar, atau catatan untuk buat soal UTBK."
           badge={
             <PixelButton
               type="button"
@@ -739,7 +739,7 @@ export function QuestionBankClient({
       {view === "create" && (
         <PixelCard
           title="CREATE NEW STUDY SOURCE"
-          subtitle="Upload your own PDF, image, CSV/JSON, or paste notes to generate grounded UTBK questions."
+          subtitle="Unggah PDF, gambar, atau tempel catatan materimu."
           badge={
             <PixelButton
               type="button"

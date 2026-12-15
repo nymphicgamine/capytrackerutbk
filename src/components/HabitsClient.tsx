@@ -563,7 +563,6 @@ export function HabitsClient({
       {/* Page Hero */}
       <PixelCard
         title="KEBIASAAN BELAJAR HARIAN"
-        subtitle="Bangun ritme konsisten UTBK 2027: Sesi Fokus Capy, Literasi Inggris (LBE), Kamus Saku KBBI, Pemanasan Logika, dan Target Soal."
         badge={
           <div className="flex flex-wrap items-center gap-2">
             <PixelBadge tone="moss">{habitsDoneToday}/4 TUNTAS HARI INI</PixelBadge>
@@ -601,7 +600,7 @@ export function HabitsClient({
         {/* 1. SESI FOKUS CAPY */}
         <PixelCard
           title="1. SESI FOKUS CAPY"
-          subtitle="Timer 35m / 25m + opsi 5 Menit Pemanasan agar mudah mulai. Tuntas = +35 XP & +15 Koin."
+          subtitle="Timer 35m / 25m / 5m pemanasan."
           badge={
             todayLog.obat_fokus_done ? (
               <PixelBadge tone="moss">SELESAI</PixelBadge>
@@ -745,7 +744,7 @@ export function HabitsClient({
         {/* 5. TARGET SOAL HARIAN */}
         <PixelCard
           title="5. TARGET SOAL HARIAN"
-          subtitle="Bertahap 5 -> 10 -> 20 soal harian. Tuntas = +30 XP & +15 Koin."
+          subtitle="Bertahap 5 → 10 → 20 soal/hari."
           badge={
             todayLog.anak_tangga_done ? (
               <PixelBadge tone="moss">SELESAI</PixelBadge>
@@ -812,7 +811,7 @@ export function HabitsClient({
       {/* 2. LITERASI BAHASA INGGRIS (LBE) — SEPARATE CARD */}
       <PixelCard
         title="2. LITERASI BAHASA INGGRIS (LBE)"
-        subtitle="Bacaan akademik harian + Bank Kosakata Inggris pribadi. Uji pemahamanmu dulu sebelum membuka terjemahan!"
+        subtitle="Bacaan harian & kosakata pribadi."
         badge={
           todayLog.english_breakfast_done ? (
             <PixelBadge tone="moss">SELESAI</PixelBadge>
@@ -1033,8 +1032,8 @@ export function HabitsClient({
 
       {/* 3. KAMUS SAKU KATA BAKU KBBI & FLASHCARD PRIBADI (PBM & LBI) */}
       <PixelCard
-        title="3. KAMUS SAKU KATA BAKU KBBI & FLASHCARD (PBM & LBI)"
-        subtitle={`${allKbbiPairs.length} pasangan EYD V / KBBI frekuensi tinggi. Cari kata, tambah pasangan sendiri, lalu latih di Dek Flashcard KBBI.`}
+        title="3. KAMUS SAKU KBBI & FLASHCARD"
+        subtitle={`${allKbbiPairs.length} pasangan EYD V + Dek Flashcard.`}
         badge={
           <div className="flex flex-wrap items-center gap-1.5">
             <PixelBadge tone="sky">
@@ -1326,7 +1325,7 @@ export function HabitsClient({
       {/* 4. PEMANASAN LOGIKA (3 QUICK PU/PK WARM-UP) */}
       <PixelCard
         title="4. PEMANASAN LOGIKA (PU & PK)"
-        subtitle="3 soal cepat pemanasan otak sebelum belajar inti. Tuntas = +25 XP & +10 Koin."
+        subtitle="3 soal cepat sebelum belajar inti."
         badge={
           todayLog.balon_helium_done ? (
             <PixelBadge tone="moss">SELESAI</PixelBadge>

@@ -71,9 +71,6 @@ export function UtbkDashboardPanel({
               {UTBK_2026_META.totalQuestions} SOAL • {UTBK_2026_META.totalMinutes} MENIT
             </PixelBadge>
           </div>
-          <p className="text-xs sm:text-sm text-[#6e4e37]">
-            Ringkasan progres TPS vs Literasi (160 soal • 195 menit), langkah belajar berikutnya, jadwal SNBT 2027, dan peta Bagian A–H.
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

@@ -340,7 +340,6 @@ export function BankMateriClient({
     <div className="min-w-0 space-y-5">
       <PixelCard
         title="BANK MATERI UTBK 2027 (BAGIAN A–H)"
-        subtitle="Checklist submateri, playlist video Alternatifa.Project, rating 1–5 bintang, dan Jadwal Review."
         badge={
           <div className="flex flex-wrap gap-2">
             <PixelButton

@@ -110,8 +110,8 @@ export function AdminDashboardClient({
   return (
     <div className="min-w-0 space-y-4 rpg-appear">
       <PixelCard
-        title="DEVELOPER TRAFFIC & ISSUE INBOX (/ADMIN — PHASE 3/5)"
-        subtitle="Metrik anonim (DAU, page views, pemakaian fitur, log error klien) & laporan kendala Phase 3/5. Terkunci via ADMIN_EMAILS + RLS."
+        title="DEVELOPER TRAFFIC & ISSUE INBOX (/ADMIN)"
+        subtitle="Metrik anonim & inbox kendala Phase 3/5 (ADMIN_EMAILS + RLS)."
         badge={<PixelBadge tone="moss">PHASE 3/5 • ADMIN</PixelBadge>}
       >
         {!schemaReady && (

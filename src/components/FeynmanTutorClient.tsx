@@ -324,7 +324,7 @@ export function FeynmanTutorClient({
       {/* Header */}
       <PixelCard
         title="TUTOR AI FEYNMAN — PROF. CAPY"
-        subtitle="Ajarkan konsep UTBK 2027 dengan bahasamu sendiri. Prof. Capy menilai 1–5 Bintang dan menguji celah pemahamanmu secara Socratic."
+        subtitle="Jelaskan konsep dengan bahasamu — Prof. Capy beri skor 1–5 Bintang."
         badge={
           <div className="flex items-center gap-2">
             {latestStars !== null && (
@@ -508,7 +508,6 @@ export function FeynmanTutorClient({
         <div className="lg:col-span-4">
           <PixelCard
             title="RIWAYAT SESI FEYNMAN"
-            subtitle="Tersimpan otomatis di akunmu."
             badge={
               <PixelBadge tone="wood">
                 <History className="h-3 w-3" />

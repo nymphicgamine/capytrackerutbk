@@ -497,7 +497,7 @@ export function AppShell({
                   <span>DEVELOPMENT PHASE 3/5</span>
                 </p>
                 <p className="mt-1 opacity-90">
-                  Menemukan bug, error, atau data belum sinkron? Laporkan agar segera kami perbaiki.
+                  Tahap dev — laporkan bug lewat tombol di bawah.
                 </p>
               </div>
 

@@ -499,7 +499,7 @@ export function StudyPlannerClient({
     <div className="min-w-0 space-y-3.5">
       <PixelCard
         title="JADWAL BELAJAR MINGGUAN (SENIN-MINGGU)"
-        subtitle="Atur ritme belajar fleksibel 7 hari. Bisa kosongin hari saat lelah atau tukar materi Bagian A-H."
+        subtitle="Jadwal 7 hari fleksibel — bisa istirahat kapan saja."
         badge={
           <div className="flex flex-wrap items-center gap-1.5">
             {rechargeDates.length > 0 && (

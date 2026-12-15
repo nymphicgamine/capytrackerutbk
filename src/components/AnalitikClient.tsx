@@ -184,7 +184,6 @@ export function AnalitikClient({
       {/* 0. USER STUDY ANALYTICS: PROGRESS, ACCURACY, EFFICIENCY & MATERIAL VIEWS */}
       <PixelCard
         title="RINGKASAN ANALITIK & EFISIENSI BELAJAR"
-        subtitle="Progres kurikulum, akurasi soal, kecepatan rata-rata, dan frekuensi akses ruang belajar."
         badge={<PixelBadge tone="moss">{analytics.totalStats.pct}% KURIKULUM</PixelBadge>}
       >
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
@@ -342,7 +341,6 @@ export function AnalitikClient({
       {/* 2. TRYOUT SCORE LOGGER + RECHARTS LINE CHART */}
       <PixelCard
         title="PENCATAT SKOR TRYOUT & EVALUASI KESALAHAN"
-        subtitle="Catat hasil latihan per subtes (Tanggal, Subtes, Benar, Total, Waktu, Kategori Salah) dan pantau tren skor."
         badge={
           <PixelBadge tone="moss">
             {state.tryoutLogs.length} CATATAN TRYOUT

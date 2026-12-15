@@ -266,7 +266,6 @@ export function SettingsForm({ data }: { data: BurrowData }) {
     <div className="space-y-4">
       <PixelCard
         title="TEMA WALLPAPER & PREVIEW CAPYBARA"
-        subtitle="Pilih suasana latar pixel-art berlapis dan cek penampilan Capybara yang tersinkron di seluruh aplikasi."
         badge={<PixelBadge tone="amber">5 TEMA</PixelBadge>}
       >
         <div className="mb-3 flex flex-wrap items-center gap-3 border border-[#5C4033]/35 bg-[#FAF3E6] rpg-subcard p-2.5">
@@ -368,7 +367,6 @@ export function SettingsForm({ data }: { data: BurrowData }) {
 
       <PixelCard
         title="PROFILE & STUDY PREFERENCES"
-        subtitle="Changes are isolated to your account via Supabase Row Level Security."
         badge={<PixelBadge tone="moss">AKUN</PixelBadge>}
       >
         <form onSubmit={handleSave} className="space-y-5">
@@ -417,9 +415,6 @@ export function SettingsForm({ data }: { data: BurrowData }) {
                 placeholder="Mochi"
                 className="pixel-input w-full px-3 py-2 text-sm"
               />
-              <p className="mt-1 text-[11px] text-[#6e4e37]">
-                Nama panggilan Capybara di The Burrow &amp; kartu progres (bebas diubah kapan saja).
-              </p>
             </div>
           </div>
 
@@ -521,7 +516,6 @@ export function SettingsForm({ data }: { data: BurrowData }) {
 
       <PixelCard
         title="PRIVASI, EKSPOR DATA & KRITIK SARAN"
-        subtitle="Kontrol penuh atas data akunmu yang terisolasi oleh Supabase Row Level Security (RLS)."
         badge={<PixelBadge tone="sky">PRIVASI</PixelBadge>}
       >
         <div className="flex flex-wrap items-center gap-2">
@@ -557,29 +551,17 @@ export function SettingsForm({ data }: { data: BurrowData }) {
       </PixelCard>
 
       <PixelCard
-        title="CATATAN RILIS & FITUR (DEV PHASE 3/5)"
-        subtitle="Ringkasan pembaruan terbaru dan fitur aktif pada tahap pengembangan saat ini."
+        title="CATATAN RILIS (DEV PHASE 3/5)"
         badge={<PixelBadge tone="amber">PHASE 3/5</PixelBadge>}
       >
-        <div className="space-y-2 text-xs leading-relaxed">
-          <ul className="list-disc pl-4 space-y-1 text-[#2D1B10]">
-            <li>
-              <strong>Acuan UTBK-SNBT 2027 (160 Soal • 195 Menit)</strong>: Peta Belajar kini memuat struktur 7 subtes (termasuk <em>Literasi Ilmu Pengetahuan</em> 30 soal), jadwal resmi SNPMB 2027, dan aturan biaya/kuota.
-            </li>
-            <li>
-              <strong>Fitur Aktif Saat Ini</strong>: The Burrow (kabin &amp; teman online), Peta Belajar &amp; Ekspor PNG/JSON, Bank Materi (153 submateri + Pecah 5 Menit AI), Bank Soal &amp; CBT, Jadwal Belajar (parser santai instan), Analitik 7 Subtes &amp; Tryout, Kebiasaan Belajar (Timer, LBE, 42+ KBBI), Tutor AI Feynman, serta Toko Capybara 5-slot.
-            </li>
-            <li>
-              <strong>Akun &amp; Kenyamanan</strong>: Username unik (batas ubah 1x/7 hari), 5 tema backdrop pixel tanpa grid, efek suara (SFX) toggleable, serta tombol <strong>Lapor Kendala / Kritik &amp; Saran</strong>.
-            </li>
-          </ul>
-        </div>
+        <ul className="list-disc pl-4 space-y-1 text-xs text-[#2D1B10]">
+          <li><strong>UTBK-SNBT 2027</strong>: 7 subtes (160 soal • 195 mnt), <em>Literasi Ilmu Pengetahuan</em> (30 soal), jadwal &amp; aturan SNPMB di Peta Belajar.</li>
+          <li><strong>Fitur Aktif</strong>: The Burrow, Peta Belajar, 153 Bank Materi, Bank Soal &amp; CBT, Jadwal Belajar, Analitik Tryout, Kebiasaan + 42 KBBI, Tutor Feynman, Toko 5-slot.</li>
+          <li><strong>Akun &amp; UI</strong>: Username unik (cooldown 7 hari), 5 tema pixel, SFX toggle, dan Lapor Kendala.</li>
+        </ul>
       </PixelCard>
 
-      <PixelCard
-        title="ACCOUNT & SESSION"
-        subtitle="Manage your authenticated Supabase session."
-      >
+      <PixelCard title="ACCOUNT & SESSION">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="text-xs sm:text-sm">
             <p className="font-semibold text-[#6e4e37]">Signed in as</p>

@@ -29,8 +29,7 @@ export function Utbk2027ReferencePanel({
 
   return (
     <PixelCard
-      title="ACUAN RESMI UTBK-SNBT 2027 (STRUKTUR & JADWAL)"
-      subtitle="Ringkasan resmi 7 subtes (160 soal • 195 menit), jadwal SNPMB 2027, serta pemisahan ketetapan resmi vs estimasi belajar."
+      title="ACUAN RESMI UTBK-SNBT 2027"
       badge={
         <div className="flex flex-wrap items-center gap-1.5">
           <PixelBadge tone="moss">7 SUBTES • 160 SOAL</PixelBadge>
@@ -160,9 +159,7 @@ export function Utbk2027ReferencePanel({
             <div className="rpg-subcard flex items-start gap-2 border border-[#5C4033]/45 bg-[#FFFDF9] p-2.5 text-[11px] text-[#6e4e37]">
               <Info className="h-4 w-4 shrink-0 text-[#D97724] mt-0.5" />
               <p className="leading-relaxed">
-                <strong>Catatan Resmi vs Estimasi:</strong> Total{" "}
-                <strong>7 subtes, {UTBK_2027_META.totalQuestions} soal (30+20+20+20+30+20+20), dan {UTBK_2027_META.totalMinutes} menit</strong>{" "}
-                beserta perubahan nama <strong>Literasi Ilmu Pengetahuan (30 soal)</strong> adalah acuan resmi. Rincian durasi menit per subtes dan urutan prioritas P1–P3 merupakan estimasi/rekomendasi latihan pihak ketiga, bukan ketetapan resmi SNPMB.
+                <strong>Resmi SNPMB:</strong> 7 subtes, {UTBK_2027_META.totalQuestions} soal, {UTBK_2027_META.totalMinutes} menit &amp; nama baru <strong>Literasi Ilmu Pengetahuan (30 soal)</strong>. Menit per subtes &amp; prioritas P1–P3 bersifat estimasi belajar.
               </p>
             </div>
           </div>
