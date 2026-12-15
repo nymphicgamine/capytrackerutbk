@@ -75,7 +75,7 @@ export interface SectionSpec {
 }
 
 export const UTBK_2026_META: UtbkExamMeta = {
-  title: "UTBK-SNBT 2026",
+  title: "UTBK-SNBT 2027",
   totalQuestions: 160,
   totalMinutes: 195,
   formats: [
@@ -84,6 +84,128 @@ export const UTBK_2026_META: UtbkExamMeta = {
     "Isian Singkat",
   ],
 };
+
+export const UTBK_2027_META = UTBK_2026_META;
+
+export interface UtbkScheduleMilestone {
+  id: string;
+  stage: string;
+  dateLabel: string;
+  isoStart: string;
+  isoEnd: string;
+  highlight?: boolean;
+  note?: string;
+}
+
+export const UTBK_2027_SCHEDULE: UtbkScheduleMilestone[] = [
+  {
+    id: "reg-akun",
+    stage: "Registrasi Akun SNPMB Siswa",
+    dateLabel: "13 Januari – 5 April 2027",
+    isoStart: "2027-01-13",
+    isoEnd: "2027-04-05",
+    note: "Wajib bagi seluruh calon peserta (termasuk gap year buat akun baru di portal.snpmb.id).",
+  },
+  {
+    id: "daftar-utbk",
+    stage: "Pendaftaran UTBK-SNBT",
+    dateLabel: "29 Maret – 5 April 2027",
+    isoStart: "2027-03-29",
+    isoEnd: "2027-04-05",
+    note: "Pilih program studi dan kota/wilayah ujian (pusat UTBK & sesi ditentukan sistem).",
+  },
+  {
+    id: "bayar-utbk",
+    stage: "Pembayaran Biaya UTBK",
+    dateLabel: "29 Maret – 6 April 2027",
+    isoStart: "2027-03-29",
+    isoEnd: "2027-04-06",
+    note: "Biaya pendaftaran resmi Rp200.000.",
+  },
+  {
+    id: "pelaksanaan-utbk",
+    stage: "Pelaksanaan UTBK 2027",
+    dateLabel: "20 – 29 April 2027",
+    isoStart: "2027-04-20",
+    isoEnd: "2027-04-29",
+    highlight: true,
+    note: "1 gelombang • 10 hari • 2 sesi per hari (total 160 soal, 195 menit).",
+  },
+  {
+    id: "masa-sanggah",
+    stage: "Masa Sanggah Keikutsertaan",
+    dateLabel: "7 – 11 Mei 2027",
+    isoStart: "2027-05-07",
+    isoEnd: "2027-05-11",
+  },
+  {
+    id: "pengumuman-snbt",
+    stage: "Pengumuman Hasil SNBT",
+    dateLabel: "1 Juni 2027",
+    isoStart: "2027-06-01",
+    isoEnd: "2027-06-01",
+    highlight: true,
+  },
+  {
+    id: "unduh-sertifikat",
+    stage: "Unduh Sertifikat UTBK",
+    dateLabel: "1 Juni – 23 Juli 2027",
+    isoStart: "2027-06-01",
+    isoEnd: "2027-07-23",
+  },
+];
+
+export interface UtbkRuleItem {
+  id: string;
+  title: string;
+  detail: string;
+  sourceType: "RESMI SNPMB" | "ESTIMASI BELAJAR";
+}
+
+export const UTBK_2027_RULES: UtbkRuleItem[] = [
+  {
+    id: "biaya-pusat",
+    title: "Biaya & Penentuan Jadwal/Pusat UTBK",
+    detail:
+      "Biaya UTBK Rp200.000. Peserta memilih kota/wilayah ujian; lokasi pusat UTBK dan jadwal sesi ditentukan otomatis oleh sistem.",
+    sourceType: "RESMI SNPMB",
+  },
+  {
+    id: "syarat-peserta",
+    title: "Syarat Peserta & Akun Gap Year",
+    detail:
+      "Siswa kelas terakhir 2027, lulusan SMA/SMK/MA 2025 & 2026, atau Paket C (maksimal usia 25 tahun per 1 Juli 2027). WNI wajib punya NIK; lulusan gap year wajib membuat akun SNPMB baru di portal.snpmb.id.",
+    sourceType: "RESMI SNPMB",
+  },
+  {
+    id: "aturan-snbp",
+    title: " Pembatasan Lulusan SNBP",
+    detail:
+      "Lulusan SNBP 2025, 2026, atau 2027 tidak dapat mendaftar UTBK-SNBT 2027. Peserta yang lulus SNBP 2027 juga tertutup dari jalur Mandiri di PTN mana pun.",
+    sourceType: "RESMI SNPMB",
+  },
+  {
+    id: "kuota-ptn",
+    title: "Kuota Daya Tampung SNBT",
+    detail:
+      "Kuota jalur SNBT minimal 40% untuk PTN BLU & Satker, serta minimal 30% untuk PTN Badan Hukum (PTNBH).",
+    sourceType: "RESMI SNPMB",
+  },
+  {
+    id: "subtes-lip",
+    title: "Subtes Baru: Literasi Ilmu Pengetahuan (30 Soal)",
+    detail:
+      "Menggantikan nama 'Literasi dalam Bahasa Indonesia' dengan porsi tetap 30 soal (total ujian tetap 160 soal, 195 menit).",
+    sourceType: "RESMI SNPMB",
+  },
+  {
+    id: "estimasi-durasi",
+    title: "Durasi per Subtes & Urutan Prioritas P1–P3",
+    detail:
+      "Total 7 subtes, 160 soal, dan 195 menit adalah ketetapan resmi. Namun rincian menit per subtes serta urutan prioritas belajar P1/P2/P3 di aplikasi ini bersifat estimasi/rekomendasi belajar pihak ketiga, bukan ketetapan resmi SNPMB.",
+    sourceType: "ESTIMASI BELAJAR",
+  },
+];
 
 export const PRIORITY_WEIGHTS: Record<PriorityLevel, number> = {
   P1: 3,
@@ -98,15 +220,15 @@ export const UTBK_CLUSTERS: Record<ClusterCode, ClusterSpec> = {
     fullName: "Tes Potensi Skolastik",
     totalQuestions: 90,
     totalMinutes: 90,
-    description: "90 Soal • 90 Menit (PU, PPU, PBM, PK)",
+    description: "90 Soal • ~90 Menit (PU 30, PPU 20, PBM 20, PK 20)",
   },
   LBM: {
     code: "LBM",
-    name: "Kelompok 2: LBM",
-    fullName: "Literasi Bahasa & Penalaran Matematika",
+    name: "Kelompok 2: Literasi",
+    fullName: "Literasi & Penalaran Matematika",
     totalQuestions: 70,
     totalMinutes: 105,
-    description: "70 Soal • 105 Menit (LBI, LBE, PM)",
+    description: "70 Soal • ~105 Menit (Literasi Ilmu Pengetahuan 30, LBE 20, PM 20)",
   },
 };
 
@@ -163,13 +285,14 @@ export const UTBK_SUBTESTS: SubtestSpec[] = [
   {
     code: "LBI",
     cluster: "LBM",
-    name: "Literasi Bahasa Indonesia",
+    name: "Literasi Ilmu Pengetahuan",
     questionCount: 30,
     durationMinutes: 42.5,
+    breakdown: "Eks Literasi dalam Bahasa Indonesia (30 Soal)",
     sections: ["F"],
     mainPlaylistUrl:
       "https://www.youtube.com/playlist?list=PL8z-Ae17U3FbKpybEY_3oxTEjg-y1GYnL",
-    mainPlaylistTitle: "Kata Hari Ini — Literasi Bahasa Indonesia",
+    mainPlaylistTitle: "Fondasi Bacaan Ilmiah & Eksplanatif (Eks LBI)",
     channel: "Kata Hari Ini",
   },
   {
@@ -687,8 +810,8 @@ export const UTBK_SECTIONS: SectionSpec[] = [
   },
   {
     code: "F",
-    title: "Bagian F: Literasi Bahasa Indonesia",
-    subtitle: "Pemahaman mendalam teks eksplanatif, argumentatif, ulasan & sastra (LBI)",
+    title: "Bagian F: Literasi Ilmu Pengetahuan",
+    subtitle: "Eks Literasi B. Indonesia (30 Soal) — teks eksplanatif sains/soshum, argumen & inferensi",
     clusters: ["LBM"],
     subtests: ["LBI"],
     allNew: true,
@@ -846,7 +969,7 @@ export const UTBK_SECTIONS: SectionSpec[] = [
   {
     code: "H",
     title: "Bagian H: Penalaran Matematika, format soal, latihan",
-    subtitle: "Pemodelan konteks nyata, format soal UTBK 2026, simulasi waktu & evaluasi",
+    subtitle: "Pemodelan konteks nyata, format soal UTBK 2027, simulasi waktu & evaluasi",
     clusters: ["LBM"],
     subtests: ["PM"],
     allNew: true,
@@ -899,7 +1022,7 @@ export const UTBK_SECTIONS: SectionSpec[] = [
         ],
       },
       {
-        topicGroup: "Format soal UTBK 2026",
+        topicGroup: "Format soal UTBK 2027",
         priority: "P1",
         isNew: true,
         items: [
@@ -986,20 +1109,20 @@ export interface TimedSimulationTask {
 export const TIMED_SIMULATION_TASKS: TimedSimulationTask[] = [
   {
     id: "sim-tps-90",
-    title: "Simulasi Berwaktu Kelompok 1: TPS (90 Soal • 90 Menit)",
-    detail: "PU 30m + PPU 15m + PBM 25m + PK 20m tanpa jeda",
+    title: "Simulasi Berwaktu Kelompok 1: TPS (90 Soal • Estimasi 90 Menit)",
+    detail: "PU 30 soal + PPU 20 soal + PBM 20 soal + PK 20 soal",
     defaultWeek: 4,
   },
   {
     id: "sim-lbm-105",
-    title: "Simulasi Berwaktu Kelompok 2: LBM (70 Soal • 105 Menit)",
-    detail: "LBI 42.5m + LBE 20m + PM 42.5m sesuai durasi resmi",
+    title: "Simulasi Berwaktu Kelompok 2: Literasi (70 Soal • Estimasi 105 Menit)",
+    detail: "Literasi Ilmu Pengetahuan 30 soal + LBE 20 soal + PM 20 soal",
     defaultWeek: 4,
   },
   {
     id: "sim-full-195",
-    title: "Tryout Penuh UTBK-SNBT 2026 (160 Soal • 195 Menit)",
-    detail: "3 format soal resmi + evaluasi kesalahan Konsep/Hitung/Waktu",
+    title: "Tryout Penuh UTBK-SNBT 2027 (160 Soal • 195 Menit)",
+    detail: "7 subtes resmi + evaluasi kesalahan Konsep/Hitung/Waktu",
     defaultWeek: 4,
   },
 ];
@@ -1014,7 +1137,7 @@ export const FOUR_WEEK_META: Record<
   },
   2: {
     title: "Minggu 2",
-    focus: "Fondasi P1 Bagian E–F (Bahasa Indonesia PPU, PBM & Literasi LBI)",
+    focus: "Fondasi P1 Bagian E–F (Bahasa Indonesia PPU, PBM & Literasi Ilmu Pengetahuan)",
   },
   3: {
     title: "Minggu 3",

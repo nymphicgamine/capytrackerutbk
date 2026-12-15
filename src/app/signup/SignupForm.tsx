@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { normalizeUsername, validateUsername } from "@/lib/username";
 import { PixelButton, useToast } from "@/components/ui/PixelUI";
 
 export function SignupForm({
@@ -13,7 +14,7 @@ export function SignupForm({
 }) {
   const router = useRouter();
   const { pushToast } = useToast();
-  const [displayName, setDisplayName] = useState("");
+  const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -45,12 +46,23 @@ export function SignupForm({
     setLoading(true);
     try {
       const supabase = createSupabaseBrowserClient();
-      const trimmedName = displayName.trim();
+      const trimmedUsername = normalizeUsername(username);
+      if (trimmedUsername) {
+        const check = validateUsername(trimmedUsername);
+        if (!check.ok) {
+          setErrorMsg(check.error);
+          pushToast(check.error, "error");
+          setLoading(false);
+          return;
+        }
+      }
       const { data, error } = await supabase.auth.signUp({
         email: email.trim(),
         password,
         options: {
-          data: trimmedName ? { display_name: trimmedName } : {},
+          data: trimmedUsername
+            ? { username: trimmedUsername, display_name: trimmedUsername }
+            : {},
           emailRedirectTo: `${window.location.origin}/auth/callback?next=/onboarding`,
         },
       });
@@ -116,16 +128,16 @@ export function SignupForm({
           htmlFor="signup-name"
           className="mb-1 block text-xs font-bold uppercase tracking-wide text-[#5c3a21]"
         >
-          Display Name (Optional)
+          Username Unik (Opsional — 3–24 huruf kecil/angka/_)
         </label>
         <input
           id="signup-name"
           type="text"
-          maxLength={50}
-          value={displayName}
-          onChange={(e) => setDisplayName(e.target.value)}
-          placeholder="e.g. Nadia Capy"
-          className="pixel-input w-full px-3 py-2.5 text-sm"
+          maxLength={24}
+          value={username}
+          onChange={(e) => setUsername(normalizeUsername(e.target.value))}
+          placeholder="contoh: nadia_capy27"
+          className="pixel-input w-full px-3 py-2.5 text-sm font-mono"
         />
       </div>
 

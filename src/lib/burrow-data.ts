@@ -1,4 +1,6 @@
 import type { SupabaseClient, User } from "@supabase/supabase-js";
+import { isAdminEmail } from "./admin";
+import { deriveFallbackUsername } from "./username";
 import type {
   AcceptedFriend,
   BurrowData,
@@ -31,16 +33,21 @@ grant select, insert, update, delete on table public.capybara_state to authentic
 grant execute on function public.set_updated_at() to authenticated;`;
 
 export function deriveInitialDisplayName(user: User): string {
+  const metaUsername =
+    typeof user.user_metadata?.username === "string"
+      ? user.user_metadata.username.trim()
+      : "";
+  if (metaUsername) return deriveFallbackUsername(metaUsername, user.id);
   const metaName =
     typeof user.user_metadata?.display_name === "string"
       ? user.user_metadata.display_name.trim()
       : "";
-  if (metaName) return metaName;
+  if (metaName) return deriveFallbackUsername(metaName, user.id);
   const emailPrefix = user.email?.split("@")[0]?.trim();
-  return emailPrefix || "Capy Explorer";
+  return deriveFallbackUsername(emailPrefix || "capy", user.id);
 }
 
-type BaseProfile = Omit<Profile, "friend_code" | "is_invisible">;
+type BaseProfile = Omit<Profile, "friend_code" | "is_invisible" | "username" | "username_updated_at">;
 
 /**
  * Ensures clean personal state rows exist for the authenticated user
@@ -58,6 +65,7 @@ export async function ensureAndLoadBurrowData(
     progressionRes,
     capybaraRes,
     friendCodeRes,
+    usernameRes,
     friendsRes,
     unreadSharedRes,
   ] = await Promise.all([
@@ -81,6 +89,11 @@ export async function ensureAndLoadBurrowData(
       .select("friend_code, is_invisible")
       .eq("id", user.id)
       .maybeSingle<{ friend_code: string | null; is_invisible: boolean | null }>(),
+    supabase
+      .from("profiles")
+      .select("username, username_updated_at")
+      .eq("id", user.id)
+      .maybeSingle<{ username: string | null; username_updated_at: string | null }>(),
     supabase.rpc("get_accepted_friends"),
     supabase
       .from("shared_materials")
@@ -183,7 +196,8 @@ export async function ensureAndLoadBurrowData(
     ? (friendCodeRes.data?.friend_code ?? null)
     : null;
 
-  if (!friendCodeRes.error && !friendCode) {
+  // Only re-read friend_code right after first-time profile initialization
+  if (!profileRes.data && !friendCodeRes.error && !friendCode) {
     const retryCode = await supabase
       .from("profiles")
       .select("friend_code")
@@ -209,10 +223,18 @@ export async function ensureAndLoadBurrowData(
       ? unreadSharedRes.count
       : 0;
 
+  const username = !usernameRes.error ? (usernameRes.data?.username ?? null) : null;
+  const usernameUpdatedAt = !usernameRes.error
+    ? (usernameRes.data?.username_updated_at ?? null)
+    : null;
+
   return {
     email: user.email ?? "",
+    isAdmin: isAdminEmail(user.email),
     profile: {
       ...baseProfile,
+      username,
+      username_updated_at: usernameUpdatedAt,
       friend_code: friendCode,
       is_invisible: isInvisible,
     },

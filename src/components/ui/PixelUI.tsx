@@ -8,6 +8,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { playSfx } from "@/lib/sfx";
 
 /* ============================================================================
  * 1. PIXEL BUTTON
@@ -43,6 +44,7 @@ export function PixelButton({
   loading = false,
   disabled,
   className = "",
+  onClick,
   children,
   ...props
 }: PixelButtonProps) {
@@ -50,6 +52,10 @@ export function PixelButton({
   return (
     <button
       disabled={disabled || loading}
+      onClick={(e) => {
+        playSfx("click");
+        onClick?.(e);
+      }}
       className={[
         isGhost ? "rounded-none border-2 font-semibold transition-colors" : "pixel-btn font-bold",
         "inline-flex items-center justify-center gap-2 cursor-pointer select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d97724] disabled:opacity-55 disabled:cursor-not-allowed",
@@ -223,11 +229,11 @@ export function PixelModal({
       role="dialog"
       aria-modal="true"
       aria-label={title}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#1e1008]/65 p-4"
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-[#1e1008]/65 p-3 sm:items-center sm:p-4"
       onClick={onClose}
     >
       <div
-        className="pixel-box w-full max-w-md p-4 sm:p-5"
+        className="pixel-box my-auto w-full max-w-md p-3.5 sm:p-5"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-3 flex items-center justify-between gap-2 border-b-2 border-[#d9c196] pb-2.5">
@@ -281,6 +287,8 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 
   const pushToast = useCallback(
     (message: string, tone: ToastTone = "info") => {
+      if (tone === "success") playSfx("success");
+      else if (tone === "error") playSfx("error");
       const id = nextId.current++;
       setToasts((prev) => [...prev, { id, message, tone }]);
       window.setTimeout(() => dismiss(id), 4200);

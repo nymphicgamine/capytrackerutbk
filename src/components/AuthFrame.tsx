@@ -12,7 +12,7 @@ export function AuthFrame({
   children: React.ReactNode;
 }) {
   return (
-    <main className="min-h-screen flex flex-col items-center justify-center px-4 py-10">
+    <main className="min-h-dvh flex flex-col items-center justify-center px-4 py-10">
       <div className="w-full max-w-md">
         <div className="mb-6 flex flex-col items-center text-center">
           <div className="mb-3 border-3 border-[#3b2314] bg-[#fff9eb] p-2 shadow-[0_4px_0_0_#3b2314]">

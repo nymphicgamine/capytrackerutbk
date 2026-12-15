@@ -1,14 +1,19 @@
 @import "tailwindcss";
 
 :root {
-  --bg-page: #fbf6ec;
-  --bg-dot-1: #e4d3b5;
-  --bg-dot-2: #efe2c9;
+  --bg-page: #f6ead0;
+  --bg-dot-1: #ddc79b;
+  --bg-dot-2: #e9d8b4;
   --bg-card: #fffdf9;
   --bg-card-warm: #faf3e6;
   --bg-chestnut: #3b2314;
   --bg-chestnut-deep: #2d1b10;
   --bg-oak: #8c583a;
+  --header-bg: #2d1b10;
+  --header-strip-bg: #23150c;
+  --header-border: #3b2314;
+  --box-border: #3b2314;
+  --box-shadow: #3b2314;
   --ink-primary: #2d1b10;
   --ink-muted: #6e4e37;
   --accent-amber: #d97724;
@@ -22,34 +27,65 @@
   --font-body: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
 }
 
+/* Wallpaper themes: page color, pattern dots, header bar and card tint, all via variables.
+   Applied on <html> by THEME_INIT_SCRIPT (before paint) and useTheme.ts (on change). */
 html[data-wallpaper="moss"] {
-  --bg-page: #eef5ee;
-  --bg-dot-1: #cce0cd;
-  --bg-dot-2: #dfecdf;
+  --bg-page: #d3e6d0;
+  --bg-dot-1: #9cc49a;
+  --bg-dot-2: #bcd9b9;
+  --bg-card: #fbfefa;
+  --bg-card-warm: #eef6ec;
+  --card-inset: #dcebd9;
+  --header-bg: #1e3a24;
+  --header-strip-bg: #162c1b;
+  --header-border: #2c5234;
+  --box-border: #26422b;
+  --box-shadow: #1b311f;
 }
 
 html[data-wallpaper="langit"] {
-  --bg-page: #eef4fa;
-  --bg-dot-1: #cbdcee;
-  --bg-dot-2: #e1ecf7;
+  --bg-page: #d2e4f5;
+  --bg-dot-1: #9fc3e6;
+  --bg-dot-2: #bcd7ef;
+  --bg-card: #fafdff;
+  --bg-card-warm: #edf4fb;
+  --card-inset: #dbe9f7;
+  --header-bg: #1d354d;
+  --header-strip-bg: #15273a;
+  --header-border: #2f5173;
+  --box-border: #27415c;
+  --box-shadow: #1a2d40;
 }
 
 html[data-wallpaper="lavender"] {
-  --bg-page: #f4f0fa;
-  --bg-dot-1: #dbd1ec;
-  --bg-dot-2: #ebe4f5;
+  --bg-page: #e2d8f3;
+  --bg-dot-1: #bba7e0;
+  --bg-dot-2: #cfc0ec;
+  --bg-card: #fdfbff;
+  --bg-card-warm: #f3eefa;
+  --card-inset: #e6ddf4;
+  --header-bg: #322142;
+  --header-strip-bg: #251832;
+  --header-border: #513769;
+  --box-border: #3d2852;
+  --box-shadow: #291a38;
 }
 
-html[data-theme="dark"],
-html[data-wallpaper="malam"] {
-  --bg-page: #1b1512;
-  --bg-dot-1: #2f241d;
-  --bg-dot-2: #241b16;
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-page: #17131b;
+  --bg-dot-1: #3a2b22;
+  --bg-dot-2: #2a2019;
   --bg-card: #271d17;
   --bg-card-warm: #211813;
   --bg-chestnut: #5c3a24;
   --bg-chestnut-deep: #140c08;
   --bg-oak: #a66c49;
+  --header-bg: #1c1317;
+  --header-strip-bg: #140d10;
+  --header-border: #6b442b;
+  --box-border: #7a4e32;
+  --box-shadow: #120a06;
   --ink-primary: #fbf6ec;
   --ink-muted: #d9c2a3;
   --card-inset: #36271e;
@@ -59,29 +95,120 @@ html[data-wallpaper="malam"] {
   box-sizing: border-box;
 }
 
-body {
+/* html owns the color (no white flash on overscroll/route change); body stays transparent
+   so the fixed pattern layer below is visible. */
+html {
   background-color: var(--bg-page);
-  background-image:
-    radial-gradient(var(--bg-dot-1) 1.25px, transparent 1.25px),
-    radial-gradient(var(--bg-dot-2) 1.25px, var(--bg-page) 1.25px);
-  background-size: 22px 22px;
-  background-position: 0 0, 11px 11px;
+}
+
+body {
+  background-color: transparent;
   color: var(--ink-primary);
   font-family: var(--font-body);
   min-height: 100dvh;
   font-variant-numeric: tabular-nums;
-  transition: background-color 200ms ease, color 180ms ease;
+  transition: color 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-html[data-wallpaper="moss"] body,
-html[data-wallpaper="langit"] body,
-html[data-wallpaper="lavender"] body,
-html[data-wallpaper="malam"] body {
-  background-image:
-    linear-gradient(to right, var(--bg-dot-1) 1px, transparent 1px),
-    linear-gradient(to bottom, var(--bg-dot-1) 1px, transparent 1px);
-  background-size: 24px 24px;
-  background-position: 0 0;
+/* Smooth 60fps GPU-accelerated layered pixel backdrop motion (zero dot/grid patterns) */
+@keyframes pixelLayerFarDrift {
+  0%, 100% {
+    transform: translate3d(-9px, -1.5px, 0);
+  }
+  50% {
+    transform: translate3d(9px, 1.5px, 0);
+  }
+}
+
+@keyframes pixelLayerMidDrift {
+  0%, 100% {
+    transform: translate3d(6px, 0, 0);
+  }
+  50% {
+    transform: translate3d(-6px, 1px, 0);
+  }
+}
+
+@keyframes pixelLayerNearSway {
+  0%, 100% {
+    transform: translate3d(-2.5px, 0, 0);
+  }
+  50% {
+    transform: translate3d(2.5px, 0, 0);
+  }
+}
+
+@keyframes pixelParticleFloat {
+  0%, 100% {
+    transform: translate3d(-4px, 4px, 0) scale(0.95);
+    opacity: 0.55;
+  }
+  50% {
+    transform: translate3d(5px, -10px, 0) scale(1.08);
+    opacity: 1;
+  }
+}
+
+@keyframes capyIdleBob {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scaleY(1);
+  }
+  50% {
+    transform: translate3d(0, -0.55px, 0) scaleY(1.025);
+  }
+}
+
+.pixel-theme-backdrop .pixel-layer-far {
+  will-change: transform;
+  animation: pixelLayerFarDrift 13s ease-in-out infinite;
+}
+
+.pixel-theme-backdrop .pixel-layer-mid {
+  will-change: transform;
+  animation: pixelLayerMidDrift 9.5s ease-in-out infinite;
+}
+
+.pixel-theme-backdrop .pixel-layer-near {
+  will-change: transform;
+  animation: pixelLayerNearSway 6.8s ease-in-out infinite;
+}
+
+.pixel-theme-backdrop .pixel-particles {
+  will-change: transform, opacity;
+  animation: pixelParticleFloat 3.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.pixel-theme-backdrop .pixel-particles-delayed {
+  animation-delay: -1.8s;
+  animation-duration: 4.4s;
+}
+
+.capy-idle-bob {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  will-change: transform;
+  animation: capyIdleBob 2.1s ease-in-out infinite;
+}
+
+.pixel-theme-veil {
+  background-color: rgba(246, 234, 208, 0.32);
+  transition: background-color 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html[data-wallpaper="moss"] .pixel-theme-veil {
+  background-color: rgba(211, 230, 208, 0.34);
+}
+
+html[data-wallpaper="langit"] .pixel-theme-veil {
+  background-color: rgba(210, 228, 245, 0.28);
+}
+
+html[data-wallpaper="lavender"] .pixel-theme-veil {
+  background-color: rgba(226, 216, 243, 0.26);
+}
+
+html[data-wallpaper="malam"] .pixel-theme-veil {
+  background-color: rgba(20, 16, 28, 0.36);
 }
 
 .font-pixel {
@@ -97,13 +224,14 @@ html[data-wallpaper="malam"] body {
 .pixel-box {
   background-color: var(--bg-card);
   color: var(--ink-primary);
-  border: 2px solid #3b2314;
-  box-shadow: 0 4px 0 #3b2314;
+  border: 2px solid var(--box-border);
+  box-shadow: 0 4px 0 var(--box-shadow);
+  transition: background-color 220ms cubic-bezier(0.22, 1, 0.36, 1), border-color 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 html[data-theme="dark"] .pixel-box {
-  border-color: #7a4e32;
-  box-shadow: 0 4px 0 #120a06;
+  border-color: var(--box-border);
+  box-shadow: 0 4px 0 var(--box-shadow);
 }
 
 /* Dark-mode readability overrides for warm cream utility containers */
@@ -131,18 +259,43 @@ html[data-theme="dark"] .rpg-subcard {
   box-shadow:
     inset 0 -2px 0 0 rgba(0, 0, 0, 0.18),
     0 3px 0 0 #3b2314;
-  transition: transform 90ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 90ms cubic-bezier(0.22, 1, 0.36, 1), filter 120ms ease;
+  will-change: transform;
+  transition:
+    transform 130ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    box-shadow 130ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 120ms ease;
 }
 
 .pixel-btn:hover:not(:disabled) {
-  filter: brightness(1.05);
+  filter: brightness(1.06);
+  transform: translate3d(0, -1.5px, 0);
+  box-shadow:
+    inset 0 -2px 0 0 rgba(0, 0, 0, 0.18),
+    0 4.5px 0 0 #3b2314;
 }
 
 .pixel-btn:active:not(:disabled) {
-  transform: translateY(2px);
+  transform: translate3d(0, 2px, 0) scale(0.98);
   box-shadow:
     inset 0 -1px 0 0 rgba(0, 0, 0, 0.18),
     0 1px 0 0 #3b2314;
+}
+
+.nav-link-spring {
+  will-change: transform;
+  transition:
+    transform 150ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    background-color 130ms ease,
+    border-color 130ms ease,
+    box-shadow 130ms ease;
+}
+
+.nav-link-spring:hover {
+  transform: translate3d(3px, -0.5px, 0);
+}
+
+.nav-link-spring:active {
+  transform: translate3d(1px, 1.5px, 0) scale(0.985);
 }
 
 .pixel-input {
@@ -182,18 +335,23 @@ html[data-theme="dark"] .pixel-input::placeholder {
 }
 
 @keyframes rpgCardEnter {
-  from {
+  0% {
     opacity: 0;
-    transform: translate3d(0, 6px, 0);
+    transform: translate3d(0, 10px, 0) scale(0.985);
   }
-  to {
+  70% {
     opacity: 1;
-    transform: translate3d(0, 0, 0);
+    transform: translate3d(0, -1px, 0) scale(1.003);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
 .rpg-appear {
-  animation: rpgCardEnter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+  animation: rpgCardEnter 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 /* Lightweight GPU-only CSS layer (<= 8 HTML nodes, zero SVG repaint) */
@@ -256,25 +414,35 @@ html[data-theme="dark"] .pixel-input::placeholder {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .pixel-theme-backdrop .pixel-layer-far,
+  .pixel-theme-backdrop .pixel-layer-mid,
+  .pixel-theme-backdrop .pixel-layer-near,
+  .pixel-theme-backdrop .pixel-particles,
+  .capy-idle-bob,
   .css-rain-streak,
   .css-hearth-pulse,
   .capy-waddle,
   .rpg-appear {
     animation: none;
   }
+  .pixel-btn,
+  .nav-link-spring {
+    transition: none;
+  }
 }
 
-/* Sensory & Reading Comfort Controls */
-html[data-reading-comfort="true"] .reading-passage,
-html[data-reading-comfort="true"] blockquote {
-  line-height: 2 !important;
-  letter-spacing: 0.02em;
-}
-
+/* Sensory Controls */
 html[data-focus-mode="true"] .focus-hide {
   display: none !important;
 }
 
+html[data-reduced-motion="true"] .pixel-theme-backdrop .pixel-layer-far,
+html[data-reduced-motion="true"] .pixel-theme-backdrop .pixel-layer-mid,
+html[data-reduced-motion="true"] .pixel-theme-backdrop .pixel-layer-near,
+html[data-reduced-motion="true"] .pixel-theme-backdrop .pixel-particles,
+html[data-reduced-motion="true"] .capy-idle-bob,
+html[data-reduced-motion="true"] .pixel-btn,
+html[data-reduced-motion="true"] .nav-link-spring,
 html[data-reduced-motion="true"] .css-rain-streak,
 html[data-reduced-motion="true"] .css-hearth-pulse,
 html[data-reduced-motion="true"] .capy-waddle,

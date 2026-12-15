@@ -66,7 +66,7 @@ export function DbSetupClient({
   }
 
   return (
-    <main className="min-h-screen flex items-center justify-center px-4 py-10">
+    <main className="min-h-dvh flex items-center justify-center px-4 py-10">
       <div className="w-full max-w-2xl space-y-4">
         <div className="flex items-center gap-4 border-3 border-[#3b2314] bg-[#fff9eb] p-4 shadow-[0_4px_0_0_#3b2314]">
           <PixelCapybaraSprite className="h-14 w-14 shrink-0" />

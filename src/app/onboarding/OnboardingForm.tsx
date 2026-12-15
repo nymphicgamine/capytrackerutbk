@@ -4,6 +4,12 @@ import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { UTBK_SUBJECTS, type Profile } from "@/lib/types";
+import {
+  deriveFallbackUsername,
+  normalizeUsername,
+  resolveProfileUsername,
+  validateUsername,
+} from "@/lib/username";
 import { PixelBadge, PixelButton, PixelCard, useToast } from "@/components/ui/PixelUI";
 import { PixelCapybaraSprite } from "@/components/PixelCapybaraSprite";
 
@@ -13,11 +19,11 @@ export function OnboardingForm({ profile }: { profile: Profile }) {
   const router = useRouter();
   const { pushToast } = useToast();
 
-  const [displayName, setDisplayName] = useState(profile.display_name || "");
-  const [preferredStudyName, setPreferredStudyName] = useState(
-    profile.preferred_study_name ?? ""
-  );
-  const [targetDate, setTargetDate] = useState(profile.target_date ?? "");
+  const initialUsername = profile.username
+    ? normalizeUsername(profile.username)
+    : deriveFallbackUsername(resolveProfileUsername(profile), profile.id);
+  const [username, setUsername] = useState(initialUsername);
+  const [targetDate, setTargetDate] = useState(profile.target_date ?? "2027-04-20");
   const [dailyTarget, setDailyTarget] = useState<number>(
     profile.daily_study_target_mins || 60
   );
@@ -37,17 +43,33 @@ export function OnboardingForm({ profile }: { profile: Profile }) {
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
-    const cleanDisplayName = displayName.trim() || "Capy Explorer";
+    const check = validateUsername(username);
+    if (!check.ok) {
+      pushToast(check.error, "error");
+      return;
+    }
     const clampedDaily = Math.min(720, Math.max(5, Number(dailyTarget) || 60));
 
     setSaving(true);
     try {
+      const userRes = await fetch("/api/account/username", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: check.username }),
+      });
+      const userJson = (await userRes.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+      } | null;
+      if (!userRes.ok || !userJson?.ok) {
+        pushToast(userJson?.error ?? "Gagal menyimpan username.", "error");
+        return;
+      }
+
       const supabase = createSupabaseBrowserClient();
       const { data, error } = await supabase
         .from("profiles")
         .update({
-          display_name: cleanDisplayName,
-          preferred_study_name: preferredStudyName.trim() || null,
           target_date: targetDate || null,
           daily_study_target_mins: clampedDaily,
           preferred_subjects: selectedSubjects,
@@ -101,7 +123,7 @@ export function OnboardingForm({ profile }: { profile: Profile }) {
   }
 
   return (
-    <main className="min-h-screen px-4 py-8 sm:py-12">
+    <main className="min-h-dvh px-4 py-8 sm:py-12">
       <div className="mx-auto max-w-2xl">
         <div className="mb-6 flex flex-col sm:flex-row items-center gap-4 border-3 border-[#3b2314] bg-[#fff9eb] p-4 shadow-[0_4px_0_0_#3b2314]">
           <PixelCapybaraSprite className="h-16 w-16 shrink-0" />
@@ -137,42 +159,26 @@ export function OnboardingForm({ profile }: { profile: Profile }) {
           }
         >
           <form onSubmit={handleSave} className="space-y-5">
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div>
-                <label
-                  htmlFor="ob-display-name"
-                  className="mb-1 block text-xs font-bold uppercase tracking-wide text-[#5c3a21]"
-                >
-                  Display Name
-                </label>
-                <input
-                  id="ob-display-name"
-                  type="text"
-                  maxLength={50}
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  placeholder="Capy Explorer"
-                  className="pixel-input w-full px-3 py-2 text-sm"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="ob-study-name"
-                  className="mb-1 block text-xs font-bold uppercase tracking-wide text-[#5c3a21]"
-                >
-                  Preferred Study Name (Nickname)
-                </label>
-                <input
-                  id="ob-study-name"
-                  type="text"
-                  maxLength={40}
-                  value={preferredStudyName}
-                  onChange={(e) => setPreferredStudyName(e.target.value)}
-                  placeholder="e.g. Kak Raka"
-                  className="pixel-input w-full px-3 py-2 text-sm"
-                />
-              </div>
+            <div>
+              <label
+                htmlFor="ob-username"
+                className="mb-1 block text-xs font-bold uppercase tracking-wide text-[#5c3a21]"
+              >
+                Username Unik (@username)
+              </label>
+              <input
+                id="ob-username"
+                type="text"
+                required
+                maxLength={24}
+                value={username}
+                onChange={(e) => setUsername(normalizeUsername(e.target.value))}
+                placeholder="capy_pejuang27"
+                className="pixel-input w-full px-3 py-2 text-sm font-mono"
+              />
+              <p className="mt-1 text-[11px] text-[#6e4e37]">
+                3–24 karakter (`a-z`, `0-9`, `_`). Setelah dikunci, username hanya dapat diubah 1 kali setiap 7 hari.
+              </p>
             </div>
 
             <div>

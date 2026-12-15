@@ -25,7 +25,7 @@ const SHARE_THEMES: ThemePalette[] = [
   {
     id: "burrow",
     label: "Capy Burrow",
-    tag: "THE BURROW • UTBK 2026",
+    tag: "THE BURROW • UTBK 2027",
     lightBg: "#FBF6EC",
     lightCard: "#FFFDF9",
     lightInk: "#2D1B10",
@@ -327,7 +327,7 @@ export function PixelShareModal({
     const subY = statsY + 126;
     ctx.fillStyle = ink;
     ctx.font = "bold 18px 'Courier New', monospace";
-    ctx.fillText("PROGRES 7 SUBTES UTBK 2026", pad + 26, subY);
+    ctx.fillText("PROGRES 7 SUBTES UTBK 2027", pad + 26, subY);
 
     const rowSpacing = ratio === "9:16" ? 64 : 48;
     subtestStats.slice(0, 7).forEach((s, idx) => {
@@ -357,7 +357,7 @@ export function PixelShareModal({
     // Footer
     ctx.fillStyle = darkMode ? "#C7B299" : "#6E4E37";
     ctx.font = "bold 14px 'Courier New', monospace";
-    ctx.fillText("CAPYTRACKER • PEJUANG UTBK-SNBT 2026", pad + 26, pad + cardH - 22);
+    ctx.fillText("CAPYTRACKER • PEJUANG UTBK-SNBT 2027", pad + 26, pad + cardH - 22);
   }, [
     open,
     activeTheme,

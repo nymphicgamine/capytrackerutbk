@@ -1,11 +1,18 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { ToastProvider } from "@/components/ui/PixelUI";
+import { PixelThemeBackdrop } from "@/components/PixelThemeBackdrop";
+import { THEME_INIT_SCRIPT } from "@/lib/theme-config";
 
 export const metadata: Metadata = {
-  title: "CAPYTRACKER — Ruang Belajar UTBK-SNBT 2026",
+  title: "CAPYTRACKER — Ruang Belajar UTBK-SNBT 2027",
   description:
-    "Ekosistem belajar UTBK-SNBT 2026 bergaya RPG pixel-art yang hangat dan terstruktur.",
+    "Ekosistem belajar UTBK-SNBT 2027 (7 subtes, 160 soal, 195 menit) bergaya RPG pixel-art yang hangat dan terstruktur.",
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
 };
 
 export default function RootLayout({
@@ -16,6 +23,7 @@ export default function RootLayout({
   return (
     <html lang="id" suppressHydrationWarning>
       <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link
           rel="preconnect"
@@ -28,6 +36,7 @@ export default function RootLayout({
         />
       </head>
       <body className="antialiased">
+        <PixelThemeBackdrop />
         <ToastProvider>{children}</ToastProvider>
       </body>
     </html>

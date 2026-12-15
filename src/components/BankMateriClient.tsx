@@ -339,7 +339,7 @@ export function BankMateriClient({
   return (
     <div className="min-w-0 space-y-5">
       <PixelCard
-        title="BANK MATERI UTBK 2026 (BAGIAN A–H)"
+        title="BANK MATERI UTBK 2027 (BAGIAN A–H)"
         subtitle="Checklist submateri, playlist video Alternatifa.Project, rating 1–5 bintang, dan Jadwal Review."
         badge={
           <div className="flex flex-wrap gap-2">
@@ -644,7 +644,7 @@ export function BankMateriClient({
                           </span>
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <h3 className="text-sm sm:text-base font-bold">
+                              <h3 className="text-sm sm:text-base font-bold break-words">
                                 {section.title}
                               </h3>
                               {section.clusters.map((cl) => (
@@ -765,7 +765,7 @@ export function BankMateriClient({
                                             <div className="min-w-0 flex-1">
                                               <div className="flex flex-wrap items-center gap-1.5">
                                                 <span
-                                                  className={`text-xs sm:text-sm font-semibold capitalize ${
+                                                  className={`text-xs sm:text-sm font-semibold capitalize break-words ${
                                                     curStatus === "Selesai"
                                                       ? "text-[#3A7D44] line-through"
                                                       : ""
@@ -942,7 +942,7 @@ export function BankMateriClient({
                                               <p className="font-pixel text-[9px] text-[#23572b]">
                                                 3 LANGKAH KECIL (5 MENIT) DARI PROF. CAPY:
                                               </p>
-                                              <ol className="list-decimal pl-4 space-y-1 reading-passage">
+                                              <ol className="list-decimal pl-4 space-y-1">
                                                 {microStepsById[item.id].map((step, sIdx) => (
                                                   <li key={sIdx}>{step}</li>
                                                 ))}

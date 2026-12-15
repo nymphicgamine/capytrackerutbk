@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { redirect } from "next/navigation";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
@@ -7,7 +8,7 @@ import {
 } from "@/lib/burrow-data";
 import type { BurrowData } from "@/lib/types";
 
-export async function requireAuthenticatedBurrow(): Promise<BurrowData> {
+export const requireAuthenticatedBurrow = cache(async (): Promise<BurrowData> => {
   if (!isSupabaseConfigured()) {
     redirect("/login?setup=missing");
   }
@@ -30,4 +31,4 @@ export async function requireAuthenticatedBurrow(): Promise<BurrowData> {
     }
     throw err;
   }
-}
+});

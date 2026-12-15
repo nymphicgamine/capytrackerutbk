@@ -918,3 +918,28 @@ export function pullExtraTopicToDay(
   };
   return { nextSessions: [...sessions, newSession], pulledTitle: extra.title };
 }
+
+const INSTANT_INTENT_RE =
+  /\b(capek|mager|lelah|kosong|libur|istirahat|rest|off|udah belajar|sudah belajar|sudah paham|skip|lusa|ringan|dikit|kewalahan|mode santai|1 sesi|satu sesi|fokus|matematika|mtk|logika|inggris|indonesia|lbe|lbi|pbm|lemah)\b|\bjam\s*\d{1,2}|\b(25|40|50|60)\s*(?:menit|mnt|m\b)/i;
+
+/**
+ * Resolves common Indonesian/English schedule requests in < 10ms on the client
+ * without waiting for a network round-trip. Returns null for nuanced freeform requests.
+ */
+export function tryInstantScheduleIntent(
+  feedbackText: string,
+  currentConfig: PlannerConfig,
+  currentSessions: PlannedSession[],
+  statusBySubmateriId: Record<string, UnderstandingLevel>,
+  baseDate: Date = new Date()
+): FeedbackPreview | null {
+  if (!INSTANT_INTENT_RE.test(feedbackText)) return null;
+  const preview = fallbackAdjustSchedule(
+    feedbackText,
+    currentConfig,
+    currentSessions,
+    statusBySubmateriId,
+    baseDate
+  );
+  return preview.changes.length > 0 ? preview : null;
+}

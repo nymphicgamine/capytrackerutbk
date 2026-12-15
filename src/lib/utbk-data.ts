@@ -63,10 +63,10 @@ export const SUBTEST_REGIONS: SubtestRegion[] = [
   },
   {
     code: "LBI",
-    name: "Literasi Bahasa Indonesia",
+    name: "Literasi Ilmu Pengetahuan",
     group: "Literasi",
     regionTitle: "Warm Hearth Reading Hall",
-    tagline: "Analisis teks panjang, simpulan tersirat, dan evaluasi argumen.",
+    tagline: "Eks Literasi B. Indonesia (30 soal) — teks eksplanatif sains/soshum, simpulan & evaluasi argumen.",
     accentHex: "#b85d14",
   },
   {

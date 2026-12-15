@@ -35,6 +35,7 @@ import {
   pullExtraTopicToDay,
   shiftDayToRecharge,
   skipSessionAndPullNext,
+  tryInstantScheduleIntent,
   type DayName,
   type PlannedSession,
   type PlannerConfig,
@@ -392,6 +393,46 @@ export function StudyPlannerClient({
     e.preventDefault();
     const text = feedbackText.trim();
     if (!text) return;
+
+    const applyScheduleUpdate = (
+      nextCfg: PlannerConfig,
+      nextSess: PlannedSession[],
+      summary: string,
+      changes?: string[]
+    ) => {
+      const lower = text.toLowerCase();
+      const isRestCmd =
+        lower.includes("kosong") ||
+        lower.includes("capek") ||
+        lower.includes("libur") ||
+        lower.includes("istirahat");
+      const nextRecharge =
+        isRestCmd && lower.includes("hari ini") && !rechargeDates.includes(todayIso)
+          ? [...rechargeDates, todayIso]
+          : rechargeDates;
+      setConfig(nextCfg);
+      setSessions(nextSess);
+      setRechargeDates(nextRecharge);
+      void persistWeeklyPlan(nextCfg, nextSess, nextRecharge);
+      if (isRestCmd && lower.includes("hari ini")) {
+        void activateStreakShieldIfToday(todayIso);
+      }
+      setAssistantReply({ summary, changes });
+      setFeedbackText("");
+      pushToast(summary, "success");
+    };
+
+    const instant = tryInstantScheduleIntent(text, config, sessions, {}, new Date());
+    if (instant) {
+      applyScheduleUpdate(
+        instant.nextConfig,
+        instant.nextSessions,
+        instant.summary,
+        instant.changes
+      );
+      return;
+    }
+
     setAdjusting(true);
     try {
       const res = await fetch("/api/adjust-schedule", {
@@ -409,52 +450,26 @@ export function StudyPlannerClient({
         const json = (await res.json()) as {
           ok?: boolean;
           summary?: string;
+          changes?: string[];
           nextConfig?: PlannerConfig;
           nextSessions?: PlannedSession[];
         };
         if (json.ok && json.nextConfig && Array.isArray(json.nextSessions)) {
-          const isRestCmd =
-            text.toLowerCase().includes("kosong") ||
-            text.toLowerCase().includes("capek") ||
-            text.toLowerCase().includes("libur");
-          const nextRecharge =
-            isRestCmd && text.toLowerCase().includes("hari ini") && !rechargeDates.includes(todayIso)
-              ? [...rechargeDates, todayIso]
-              : rechargeDates;
-          setConfig(json.nextConfig);
-          setSessions(json.nextSessions);
-          setRechargeDates(nextRecharge);
-          void persistWeeklyPlan(json.nextConfig, json.nextSessions, nextRecharge);
-          if (isRestCmd && text.toLowerCase().includes("hari ini")) {
-            void activateStreakShieldIfToday(todayIso);
-          }
-          setAssistantReply({
-            summary: json.summary ?? "Jadwal berhasil disesuaikan!",
-            changes: Array.isArray((json as { changes?: unknown }).changes)
-              ? ((json as { changes?: string[] }).changes ?? [])
-              : undefined,
-          });
-          setFeedbackText("");
-          pushToast(json.summary ?? "Jadwal berhasil disesuaikan!", "success");
+          applyScheduleUpdate(
+            json.nextConfig,
+            json.nextSessions,
+            json.summary ?? "Jadwal berhasil disesuaikan!",
+            Array.isArray(json.changes) ? json.changes : undefined
+          );
           return;
         }
       }
 
-      const fb = fallbackAdjustSchedule(text, config, sessions, {}, mondayBase);
-      setConfig(fb.nextConfig);
-      setSessions(fb.nextSessions);
-      void persistWeeklyPlan(fb.nextConfig, fb.nextSessions, rechargeDates);
-      setAssistantReply({ summary: fb.summary, changes: fb.changes });
-      setFeedbackText("");
-      pushToast(fb.summary, "success");
+      const fb = fallbackAdjustSchedule(text, config, sessions, {}, new Date());
+      applyScheduleUpdate(fb.nextConfig, fb.nextSessions, fb.summary, fb.changes);
     } catch {
-      const fb = fallbackAdjustSchedule(text, config, sessions, {}, mondayBase);
-      setConfig(fb.nextConfig);
-      setSessions(fb.nextSessions);
-      void persistWeeklyPlan(fb.nextConfig, fb.nextSessions, rechargeDates);
-      setAssistantReply({ summary: fb.summary, changes: fb.changes });
-      setFeedbackText("");
-      pushToast(fb.summary, "success");
+      const fb = fallbackAdjustSchedule(text, config, sessions, {}, new Date());
+      applyScheduleUpdate(fb.nextConfig, fb.nextSessions, fb.summary, fb.changes);
     } finally {
       setAdjusting(false);
     }

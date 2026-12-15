@@ -2,6 +2,8 @@ import type { PixelIconName } from "@/components/ui/PixelIcons";
 
 export interface Profile {
   id: string;
+  username?: string | null;
+  username_updated_at?: string | null;
   display_name: string;
   preferred_study_name: string | null;
   target_exam: string;
@@ -189,6 +191,7 @@ export interface ExamAttemptRow {
 
 export interface BurrowData {
   email: string;
+  isAdmin?: boolean;
   profile: Profile;
   progression: UserProgression;
   capybara: CapybaraState;
@@ -202,7 +205,7 @@ export const UTBK_SUBJECTS = [
   "Pengetahuan & Pemahaman Umum (PPU)",
   "Pemahaman Bacaan & Menulis (PBM)",
   "Pengetahuan Kuantitatif (PK)",
-  "Literasi Bahasa Indonesia (LBI)",
+  "Literasi Ilmu Pengetahuan (eks LBI)",
   "Literasi Bahasa Inggris (LBE)",
   "Penalaran Matematika (PM)",
 ] as const;
@@ -225,7 +228,7 @@ export const NAV_DESTINATIONS: NavDestination[] = [
     badge: "ACTIVE",
     phaseNote: "Fase 1 — Beranda Utama",
     icon: "burrow",
-    description: "Dashboard progres UTBK 2026, kabin hangat malam hujan, dan pintasan belajar.",
+    description: "Dashboard progres UTBK 2027, kabin hangat malam hujan, dan pintasan belajar.",
   },
   {
     href: "/study-map",
@@ -234,7 +237,7 @@ export const NAV_DESTINATIONS: NavDestination[] = [
     badge: "READY",
     phaseNote: "Fase 2 — Aktif",
     icon: "map",
-    description: "Dashboard progres UTBK 2026, langkah berikutnya, TPS vs LBM, dan peta Bagian A–H.",
+    description: "Dashboard progres UTBK 2027, jadwal & struktur resmi 160 soal, TPS vs Literasi, dan peta Bagian A–H.",
   },
   {
     href: "/materials",
@@ -306,7 +309,7 @@ export const NAV_DESTINATIONS: NavDestination[] = [
     badge: "READY",
     phaseNote: "Fase 1 — Aktif",
     icon: "gear",
-    description: "Atur nama panggilan, tanggal target UTBK, target menit harian, atau keluar akun.",
+    description: "Atur username unik (cooldown 7 hari), tanggal target UTBK 2027, target menit harian, atau keluar akun.",
   },
 ];
 

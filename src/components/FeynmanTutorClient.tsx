@@ -163,8 +163,12 @@ export function FeynmanTutorClient({
       setListening(false);
     };
     recognitionRef.current = rec;
-    rec.start();
-    setListening(true);
+    try {
+      rec.start();
+      setListening(true);
+    } catch {
+      pushToast("Mikrofon belum bisa dipakai. Coba lagi.", "error");
+    }
   }
 
   function toggleSpeak(text: string, idx: number) {
@@ -220,7 +224,8 @@ export function FeynmanTutorClient({
           history: messages.map((m) => ({ role: m.role, content: m.content })),
         }),
       });
-      const json = (await res.json()) as {
+      // Platform errors (timeout/504) return HTML, not JSON.
+      const json = ((await res.json().catch(() => null)) ?? { ok: false }) as {
         ok: boolean;
         reply?: string;
         stars?: number;
@@ -247,6 +252,7 @@ export function FeynmanTutorClient({
       setLatestStars(stars);
 
       const isBrandNewSession = !activeSessionId;
+      let sessionSaved = false;
       const supabase = createSupabaseBrowserClient();
 
       if (dbReady) {
@@ -269,7 +275,7 @@ export function FeynmanTutorClient({
               prev.map((s) => (s.id === updated.id ? updated : s))
             );
           } else if (error) {
-            setDbReady(false);
+            pushToast("Riwayat sesi gagal disimpan. Coba kirim lagi.", "error");
           }
         } else {
           const { data: inserted, error } = await supabase
@@ -287,13 +293,14 @@ export function FeynmanTutorClient({
           if (!error && inserted) {
             setActiveSessionId(inserted.id);
             setSessions((prev) => [inserted, ...prev]);
+            sessionSaved = true;
           } else if (error) {
             setDbReady(false);
           }
         }
       }
 
-      if (isBrandNewSession) {
+      if (isBrandNewSession && sessionSaved) {
         const reward = await awardUserRewards(supabase, userId, 20, 10);
         if (reward.data) {
           pushToast(
@@ -313,11 +320,11 @@ export function FeynmanTutorClient({
   }
 
   return (
-    <div className="space-y-5 rpg-appear">
+    <div className="min-w-0 space-y-5 rpg-appear">
       {/* Header */}
       <PixelCard
         title="TUTOR AI FEYNMAN — PROF. CAPY"
-        subtitle="Ajarkan konsep UTBK 2026 dengan bahasamu sendiri. Prof. Capy menilai 1–5 Bintang dan menguji celah pemahamanmu secara Socratic."
+        subtitle="Ajarkan konsep UTBK 2027 dengan bahasamu sendiri. Prof. Capy menilai 1–5 Bintang dan menguji celah pemahamanmu secara Socratic."
         badge={
           <div className="flex items-center gap-2">
             {latestStars !== null && (
@@ -345,10 +352,10 @@ export function FeynmanTutorClient({
         <div className="lg:col-span-8 space-y-4">
           <PixelCard>
             <div className="space-y-4">
-              {/* Subtest Pills (7 UTBK 2026 Subtests: TPS & LBM) */}
+              {/* Subtest Pills (7 UTBK 2027 Subtests: TPS & Literasi) */}
               <div>
                 <p className="mb-1.5 text-xs font-bold text-[#5c3a21]">
-                  Pilih Subtes UTBK 2026 (TPS & LBM)
+                  Pilih Subtes UTBK 2027 (TPS &amp; Literasi)
                 </p>
                 <div className="flex flex-wrap gap-1.5">
                   {FEYNMAN_SUBTESTS.map((st) => (
@@ -445,7 +452,7 @@ export function FeynmanTutorClient({
                           )}
                         </div>
                       </div>
-                      <p className="reading-passage whitespace-pre-wrap">{m.content}</p>
+                      <p className="whitespace-pre-wrap">{m.content}</p>
                     </div>
                   ))
                 )}

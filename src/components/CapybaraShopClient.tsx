@@ -27,8 +27,10 @@ import {
   type PlantStage,
 } from "@/lib/phase3-data";
 import type { BurrowData } from "@/lib/types";
-import { useComfortPrefs } from "@/lib/useUtbkTrackerStore";
-import { PixelCapybaraSprite } from "./PixelCapybaraSprite";
+import { useComfortPrefs } from "@/lib/useTheme";
+import { useCapybaraLoadout } from "@/lib/useCapybaraLoadout";
+import { playSfx } from "@/lib/sfx";
+import { PixelCapybaraSprite, PixelCosmeticIcon } from "./PixelCapybaraSprite";
 import {
   PixelBadge,
   PixelButton,
@@ -135,13 +137,14 @@ export function CapybaraShopClient({
   const [nameInput, setNameInput] = useState(data.capybara.capybara_name);
   const [savingName, setSavingName] = useState(false);
 
-  const [fur, setFur] = useState(initialFur);
-  const [outfit, setOutfit] = useState<string | null>(initialOutfit);
-  const [accessory, setAccessory] = useState<string | null>(
-    data.capybara.equipped_accessory ?? "yuzu"
-  );
-  const [unlocked, setUnlocked] = useState<string[]>(initialUnlocked);
-  const [activeTab, setActiveTab] = useState<CosmeticCategory>("fur");
+  const { loadout, updateLoadout } = useCapybaraLoadout(userId, {
+    fur: initialFur,
+    head: data.capybara.equipped_accessory ?? "yuzu",
+    outfit: initialOutfit,
+    unlocked: initialUnlocked,
+  });
+  const [activeTab, setActiveTab] = useState<CosmeticCategory>("head");
+  const [buyingId, setBuyingId] = useState<string | null>(null);
 
   const [plants, setPlants] = useState<GardenPlant[]>(initialPlants);
   const [dbReady, setDbReady] = useState(schemaReady);
@@ -155,7 +158,7 @@ export function CapybaraShopClient({
     refundCoins: number;
   } | null>(null);
 
-  const unlockedSet = useMemo(() => new Set(unlocked), [unlocked]);
+  const unlockedSet = useMemo(() => new Set(loadout.unlocked), [loadout.unlocked]);
   const visibleCosmetics = useMemo(
     () => CAPY_COSMETICS.filter((c) => c.category === activeTab),
     [activeTab]
@@ -168,11 +171,16 @@ export function CapybaraShopClient({
       .update(patch)
       .eq("user_id", userId);
     if (error) {
-      setDbReady(false);
-      pushToast(
-        "Kolom Fase 3 belum ada di Supabase. Jalankan supabase/phase3_migration.sql.",
-        "info"
-      );
+      // Only a missing column means "migration not run"; other errors are transient.
+      if (/column|schema cache/i.test(error.message)) {
+        setDbReady(false);
+        pushToast(
+          "Kolom Fase 3 belum ada di Supabase. Jalankan supabase/phase3_migration.sql.",
+          "info"
+        );
+      } else {
+        pushToast(error.message, "error");
+      }
       return false;
     }
     return true;
@@ -204,33 +212,105 @@ export function CapybaraShopClient({
     }
   }
 
-  async function handleEquip(item: CapyCosmeticItem) {
+  async function handleBuyOrEquip(item: CapyCosmeticItem) {
+    // 1. Direct purchase if locked
     if (!unlockedSet.has(item.id)) {
-      pushToast("Item masih terkunci. Buka Blind Box untuk mendapatkannya!", "info");
+      if (buyingId) return;
+      if (coins < item.price) {
+        pushToast(
+          `Butuh ${item.price} CP untuk membeli ${item.name} (CP kamu: ${coins}), atau coba buka Blind Box!`,
+          "info"
+        );
+        return;
+      }
+      setBuyingId(item.id);
+      try {
+        const supabase = createSupabaseBrowserClient();
+        const { data: progRow } = await supabase
+          .from("user_progression")
+          .select("coins")
+          .eq("user_id", userId)
+          .single<{ coins: number }>();
+        const baseCoins = progRow ? progRow.coins : coins;
+        if (baseCoins < item.price) {
+          setCoins(baseCoins);
+          pushToast(`CP tidak cukup (tersisa ${baseCoins} CP).`, "error");
+          return;
+        }
+        const nextCoins = baseCoins - item.price;
+        const { data: updatedRows, error: coinErr } = await supabase
+          .from("user_progression")
+          .update({ coins: nextCoins })
+          .eq("user_id", userId)
+          .eq("coins", baseCoins)
+          .select("coins");
+        if (coinErr || !updatedRows || updatedRows.length === 0) {
+          pushToast(coinErr?.message ?? "Saldo CP berubah di tab lain. Coba lagi.", "error");
+          router.refresh();
+          return;
+        }
+
+        const nextUnlocked = [...loadout.unlocked, item.id];
+        setCoins(nextCoins);
+        const slotPatch: Partial<typeof loadout> =
+          item.category === "fur"
+            ? { fur: item.code, unlocked: nextUnlocked }
+            : item.category === "head"
+              ? { head: item.code, unlocked: nextUnlocked }
+              : item.category === "outfit"
+                ? { outfit: item.code, unlocked: nextUnlocked }
+                : item.category === "prop"
+                  ? { prop: item.code, unlocked: nextUnlocked }
+                  : { face: item.code, unlocked: nextUnlocked };
+
+        updateLoadout(slotPatch);
+        if (dbReady) {
+          const dbPatch: Record<string, unknown> = { unlocked_items: nextUnlocked };
+          if (item.category === "fur") dbPatch.equipped_fur = item.code;
+          if (item.category === "head") dbPatch.equipped_accessory = item.code;
+          if (item.category === "outfit") dbPatch.equipped_outfit = item.code;
+          await saveCapybaraRow(dbPatch);
+        }
+        pushToast(`${item.name} dibeli (${item.price} CP) dan langsung dipakai!`, "success");
+      } finally {
+        setBuyingId(null);
+      }
       return;
     }
 
+    // 2. Equip / unequip in 0ms optimistically across all slots simultaneously (no slow router.refresh!)
+    playSfx("equip");
     if (item.category === "fur") {
-      setFur(item.code);
-      if (dbReady) await saveCapybaraRow({ equipped_fur: item.code });
+      updateLoadout({ fur: item.code });
+      if (dbReady) void saveCapybaraRow({ equipped_fur: item.code });
+    } else if (item.category === "head") {
+      const next = loadout.head === item.code ? "none" : item.code;
+      updateLoadout({ head: next });
+      void saveCapybaraRow({ equipped_accessory: next });
     } else if (item.category === "outfit") {
-      const next = outfit === item.code ? null : item.code;
-      setOutfit(next);
-      if (dbReady) await saveCapybaraRow({ equipped_outfit: next });
+      const next = loadout.outfit === item.code ? null : item.code;
+      updateLoadout({ outfit: next });
+      if (dbReady) void saveCapybaraRow({ equipped_outfit: next });
+    } else if (item.category === "prop") {
+      const next = loadout.prop === item.code ? null : item.code;
+      updateLoadout({ prop: next });
     } else {
-      const next = accessory === item.code ? "none" : item.code;
-      setAccessory(next);
-      await saveCapybaraRow({ equipped_accessory: next });
+      const next = loadout.face === item.code ? null : item.code;
+      updateLoadout({ face: next });
     }
-    pushToast(`${item.name} dipakai oleh ${capyName}!`, "success");
-    router.refresh();
+    pushToast(`${item.name} diperbarui pada ${capyName}!`, "success");
   }
 
   async function handleOpenBlindBox(tier: BlindBoxTier) {
     if (shakingTier) return;
+    // Without the Phase 3 columns the unlocked item would vanish on refresh after coins are spent.
+    if (!dbReady) {
+      pushToast("Blind Box butuh migrasi Fase 3 supaya itemmu tersimpan.", "info");
+      return;
+    }
     if (coins < tier.cost) {
       pushToast(
-        `Koin tidak cukup! Butuh ${tier.cost}c, koinmu saat ini ${coins}c.`,
+        `Koin tidak cukup! Butuh ${tier.cost} CP, koinmu saat ini ${coins} CP.`,
         "error"
       );
       return;
@@ -239,11 +319,10 @@ export function CapybaraShopClient({
     setShakingTier(tier.id);
     window.setTimeout(async () => {
       try {
-        const result = rollBlindBox(tier, unlocked);
-        const nextCoins = coins - tier.cost + result.refundCoins;
+        const result = rollBlindBox(tier, loadout.unlocked);
         const nextUnlocked = result.isDuplicate
-          ? unlocked
-          : [...unlocked, result.item.id];
+          ? loadout.unlocked
+          : [...loadout.unlocked, result.item.id];
 
         const supabase = createSupabaseBrowserClient();
         // Verify latest server coins before deducting
@@ -259,19 +338,28 @@ export function CapybaraShopClient({
           return;
         }
 
-        const serverNextCoins = (progRow ? progRow.coins : coins) - tier.cost + result.refundCoins;
-        const { error: coinErr } = await supabase
+        const baseCoins = progRow ? progRow.coins : coins;
+        const serverNextCoins = baseCoins - tier.cost + result.refundCoins;
+        // Compare-and-set on the old balance: two tabs can no longer spend the same coins.
+        const { data: updatedRows, error: coinErr } = await supabase
           .from("user_progression")
           .update({ coins: serverNextCoins })
-          .eq("user_id", userId);
+          .eq("user_id", userId)
+          .eq("coins", baseCoins)
+          .select("coins");
 
         if (coinErr) {
           pushToast(coinErr.message, "error");
           return;
         }
+        if (!updatedRows || updatedRows.length === 0) {
+          pushToast("Saldo koin berubah di tab lain. Coba lagi.", "error");
+          router.refresh();
+          return;
+        }
 
         setCoins(serverNextCoins);
-        setUnlocked(nextUnlocked);
+        updateLoadout({ unlocked: nextUnlocked });
         if (dbReady && !result.isDuplicate) {
           await saveCapybaraRow({ unlocked_items: nextUnlocked });
         }
@@ -279,7 +367,7 @@ export function CapybaraShopClient({
         setRevealResult({ tier, ...result });
         pushToast(
           result.isDuplicate
-            ? `Duplikat! +${result.refundCoins} Koin Refund (${result.item.name})`
+            ? `Duplikat! +${result.refundCoins} CP Refund (${result.item.name})`
             : `Item Baru Terbuka: ${result.item.name}!`,
           "success"
         );
@@ -326,7 +414,7 @@ export function CapybaraShopClient({
   }, [plants, completedHabitsTotal]);
 
   return (
-    <div className="space-y-5 rpg-appear">
+    <div className="min-w-0 space-y-5 rpg-appear">
       {/* Header Card */}
       <PixelCard
         title="CAPYBARA, TOKO BLIND BOX & KEBUN TUMBUH"
@@ -347,27 +435,37 @@ export function CapybaraShopClient({
         )}
       </PixelCard>
 
-      {/* 1. DRESSING ROOM */}
+      {/* 1. DRESSING ROOM (MULTI-SLOT) */}
       <PixelCard
-        title="1. RUANG GANTI CAPYBARA"
-        subtitle="Pilih Warna Bulu, Pakaian, dan Aksesori Kepala yang sudah terbuka, atau ganti nama Capybara."
-        badge={<PixelBadge tone="moss">{unlocked.length}/{CAPY_COSMETICS.length} TERBUKA</PixelBadge>}
+        title="1. RUANG GANTI CAPYBARA (MULTI-SLOT)"
+        subtitle="Pakai Topi, Pakaian, Properti, Wajah/Aura & Bulu bersamaan. Beli langsung pakai CP atau buka Blind Box!"
+        badge={<PixelBadge tone="moss">{loadout.unlocked.length}/{CAPY_COSMETICS.length} MILIK</PixelBadge>}
       >
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          {/* Live Preview + Rename */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          {/* Live Preview + Active Slots + Rename */}
           <div className="lg:col-span-5 space-y-3">
-            <div className="flex flex-col items-center justify-center border-2 border-[#3B2314] bg-[#FAF3E6] p-5 rpg-subcard">
+            <div className="flex flex-col items-center justify-center border-2 border-[#3B2314] bg-[#FAF3E6] p-4 rpg-subcard">
               <PixelCapybaraSprite
-                className="h-36 w-36"
+                className="h-40 w-40"
                 mood={data.capybara.mood}
-                fur={fur}
-                outfit={outfit}
-                accessory={accessory}
+                fur={loadout.fur}
+                outfit={loadout.outfit}
+                accessory={loadout.head}
+                prop={loadout.prop}
+                face={loadout.face}
               />
-              <p className="mt-3 font-pixel text-xs text-[#2D1B10]">{capyName}</p>
-              <p className="mt-1 text-[11px] text-[#6e4e37]">
+              <p className="mt-2 font-pixel text-xs">{capyName}</p>
+              <p className="mt-1 text-[11px] text-[var(--ink-muted)]">
                 Suasana: {data.capybara.mood} • Energi {data.capybara.energy}%
               </p>
+
+              {/* Active Multi-Slot Summary */}
+              <div className="mt-3 flex flex-wrap justify-center gap-1 text-[10px]">
+                <PixelBadge tone="amber">Topi: {loadout.head && loadout.head !== "none" ? loadout.head : "-"}</PixelBadge>
+                <PixelBadge tone="moss">Baju: {loadout.outfit ?? "-"}</PixelBadge>
+                <PixelBadge tone="sky">Prop: {loadout.prop ?? "-"}</PixelBadge>
+                <PixelBadge tone="wood">Wajah: {loadout.face ?? "-"}</PixelBadge>
+              </div>
             </div>
 
             <form onSubmit={handleRename} className="flex gap-2">
@@ -391,63 +489,76 @@ export function CapybaraShopClient({
             </form>
           </div>
 
-          {/* Wardrobe Tabs & Grid */}
+          {/* Wardrobe Multi-Slot Tabs & Grid */}
           <div className="lg:col-span-7 space-y-3">
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-1.5">
               {(
                 [
-                  { id: "fur", label: "Warna Bulu" },
+                  { id: "head", label: "Topi & Helm" },
                   { id: "outfit", label: "Pakaian" },
-                  { id: "accessory", label: "Aksesori Kepala" },
+                  { id: "prop", label: "Properti" },
+                  { id: "face", label: "Wajah & Aura" },
+                  { id: "fur", label: "Warna Bulu" },
                 ] as const
               ).map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`inline-flex items-center gap-1.5 border-2 px-3 py-1.5 text-xs font-bold cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 border-2 px-2.5 py-1 text-xs font-bold cursor-pointer ${
                     activeTab === tab.id
                       ? "border-[#3B2314] bg-[#D97724] text-[#FFFDF9]"
                       : "rpg-subcard border-[#3B2314]/40 bg-[#FAF3E6] text-[#2D1B10]"
                   }`}
                 >
-                  <Shirt className="h-3.5 w-3.5" />
-                  {tab.label}
+                  <Shirt className="h-3.5 w-3.5 shrink-0" />
+                  <span>{tab.label}</span>
                 </button>
               ))}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="max-h-[430px] overflow-y-auto pr-1 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {visibleCosmetics.map((item) => {
                 const isUnlocked = unlockedSet.has(item.id);
                 const isEquipped =
-                  (item.category === "fur" && fur === item.code) ||
-                  (item.category === "outfit" && outfit === item.code) ||
-                  (item.category === "accessory" && accessory === item.code);
+                  (item.category === "fur" && loadout.fur === item.code) ||
+                  (item.category === "head" && loadout.head === item.code) ||
+                  (item.category === "outfit" && loadout.outfit === item.code) ||
+                  (item.category === "prop" && loadout.prop === item.code) ||
+                  (item.category === "face" && loadout.face === item.code);
                 const rarity = RARITY_META[item.rarity];
 
                 return (
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => void handleEquip(item)}
-                    className={`text-left border-2 p-3 transition-colors cursor-pointer ${
+                    disabled={buyingId === item.id}
+                    onClick={() => void handleBuyOrEquip(item)}
+                    className={`text-left border-2 p-2.5 transition-colors cursor-pointer ${
                       isEquipped
                         ? "border-[#3A7D44] bg-[#e7f6e9] text-[#173a1d]"
                         : isUnlocked
                           ? "rpg-subcard border-[#3B2314]/50 bg-[#FFFDF9] hover:border-[#3B2314]"
-                          : "rpg-subcard border-[#3B2314]/25 bg-[#FAF3E6] opacity-75"
+                          : "rpg-subcard border-[#3B2314]/30 bg-[#FAF3E6] hover:border-[#D97724]"
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
-                        <span
-                          className="h-5 w-5 shrink-0 border-2 border-[#3B2314]"
-                          style={{ backgroundColor: item.swatch }}
-                        />
-                        <span className="text-xs font-bold truncate">{item.name}</span>
+                        <span className="flex h-10 w-10 shrink-0 items-center justify-center border-2 border-[#3B2314] bg-[#FFFDF9] p-1">
+                          <PixelCosmeticIcon item={item} className="h-8 w-8" />
+                        </span>
+                        <div className="min-w-0">
+                          <span className="block text-xs font-bold break-words">{item.name}</span>
+                          <span className="text-[10px] opacity-75">{rarity.label}</span>
+                        </div>
                       </div>
-                      <PixelBadge tone={rarity.tone}>{rarity.label}</PixelBadge>
+                      {isEquipped ? (
+                        <PixelBadge tone="moss">EQUIPPED</PixelBadge>
+                      ) : isUnlocked ? (
+                        <PixelBadge tone="sky">MILIK</PixelBadge>
+                      ) : (
+                        <PixelBadge tone="amber">{item.price} CP</PixelBadge>
+                      )}
                     </div>
                     <p className="mt-1.5 text-[11px] opacity-80 leading-snug">
                       {item.description}
@@ -455,13 +566,13 @@ export function CapybaraShopClient({
                     <div className="mt-2 flex items-center gap-1 text-[10px] font-pixel">
                       {isEquipped ? (
                         <span className="inline-flex items-center gap-1 text-[#3A7D44]">
-                          <Check className="h-3 w-3" /> DIPAKAI
+                          <Check className="h-3 w-3" /> DIPAKAI (KLIK LEPAS)
                         </span>
                       ) : isUnlocked ? (
                         <span className="text-[#D97724]">KLIK UNTUK PAKAI</span>
                       ) : (
                         <span className="inline-flex items-center gap-1 text-[#6e4e37]">
-                          <Lock className="h-3 w-3" /> TERKUNCI (BLIND BOX)
+                          <Lock className="h-3 w-3" /> BELI {item.price} CP / BLIND BOX
                         </span>
                       )}
                     </div>
@@ -607,8 +718,8 @@ export function CapybaraShopClient({
               </div>
             )}
 
-            <div className="mx-auto flex h-16 w-16 items-center justify-center border-2 border-[#3B2314]" style={{ backgroundColor: revealResult.item.swatch }}>
-              <Sparkles className="h-7 w-7 text-[#FFFDF9]" />
+            <div className="mx-auto flex h-20 w-20 items-center justify-center border-2 border-[#3B2314] bg-[#FAF3E6] p-2">
+              <PixelCosmeticIcon item={revealResult.item} className="h-14 w-14" />
             </div>
 
             <div>

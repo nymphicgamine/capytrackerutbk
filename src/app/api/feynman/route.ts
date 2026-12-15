@@ -1,15 +1,16 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
+import { callGemini, geminiErrorMessage, getGeminiKey } from "@/lib/gemini";
 
-const GEMINI_MODELS = ["gemini-3.8-flash", "gemini-2.5-flash"] as const;
+export const maxDuration = 60;
 
 const SUBTEST_LABELS: Record<string, string> = {
   PU: "Penalaran Umum (TPS)",
   PPU: "Pengetahuan & Pemahaman Umum (TPS)",
   PBM: "Pemahaman Bacaan & Menulis (TPS)",
   PK: "Pengetahuan Kuantitatif (TPS)",
-  LBI: "Literasi Bahasa Indonesia (LBM)",
+  LBI: "Literasi Ilmu Pengetahuan (Literasi — eks Literasi Bahasa Indonesia, 30 soal)",
   LBE: "Literasi Bahasa Inggris (LBM)",
   PM: "Penalaran Matematika (LBM)",
 };
@@ -17,20 +18,6 @@ const SUBTEST_LABELS: Record<string, string> = {
 interface IncomingMessage {
   role: "user" | "assistant";
   content: string;
-}
-
-function parseGeminiErrorMessage(status: number, rawBody: string): string {
-  if (status === 429 || /RESOURCE_EXHAUSTED|quota|rate limit/i.test(rawBody)) {
-    return "Prof. Capy sedang melayani banyak pejuang UTBK (batas kuota API tercapai). Tarik napas sebentar dan coba lagi dalam 1 menit ya!";
-  }
-  try {
-    const parsed = JSON.parse(rawBody) as { error?: { message?: string } };
-    const msg = parsed?.error?.message?.trim();
-    if (msg) return `Kendala AI (${status}): ${msg}`;
-  } catch {
-    // Fall through
-  }
-  return `Kendala AI (${status}): ${rawBody.slice(0, 160)}`;
 }
 
 function buildFallbackMicroSteps(topic: string, topicGroup?: string): string[] {
@@ -42,26 +29,61 @@ function buildFallbackMicroSteps(topic: string, topicGroup?: string): string[] {
   ];
 }
 
-export async function POST(request: NextRequest) {
-  if (!isSupabaseConfigured()) {
-    return NextResponse.json(
-      { ok: false, error: "Supabase belum dikonfigurasi di server." },
-      { status: 500 }
+const SOCRATIC_PROMPTS: Record<string, string> = {
+  PU: "Coba beri 1 contoh premis atau pola angka singkat agar terlihat apakah penarikan kesimpulannya masih sah.",
+  PPU: "Bisakah kamu sebutkan 1 contoh kalimat nyata yang memakai makna kata atau pola frasa tersebut?",
+  PBM: "Aturan EYD V atau tanda baca apa yang paling sering bikin siswa terpeleset di bagian ini?",
+  PK: "Kalau nilai variabelnya diubah menjadi negatif atau nol, apakah hubungan aljabar yang kamu jelaskan masih berlaku?",
+  LBI: "Bagaimana caramu membedakan mana fakta teks dan mana opini penulis pada paragraf tentang topik ini?",
+  LBE: "In one short sentence, how would you spot the author's tone or main clue for this concept in a reading passage?",
+  PM: "Langkah pertama apa yang kamu lakukan untuk mengubah cerita soal topik ini menjadi model matematika?",
+};
+
+function buildFallbackFeynmanReply(
+  subtestCode: string,
+  topic: string,
+  explanation: string,
+  historyCount: number
+): { reply: string; stars: number; summaryFeedback: string } {
+  const lower = explanation.toLowerCase();
+  const hasReasoning =
+    /(karena|sebab|artinya|contoh|misal|jadi|sehingga|rumus|prinsip|because|therefore|since|example)/.test(
+      lower
     );
-  }
+  const len = explanation.trim().length;
+  let stars = 3;
+  if (len < 45) stars = 2;
+  else if (len >= 130 && hasReasoning) stars = historyCount >= 2 ? 5 : 4;
+  else if (hasReasoning || len >= 95) stars = 4;
+
+  const opener =
+    stars >= 4
+      ? `Mantap! Penjelasanmu tentang "${topic}" (${subtestCode}) sudah runtut dan menangkap inti konsepnya.`
+      : stars === 3
+        ? `Awal yang bagus untuk "${topic}" (${subtestCode})! Inti gagasannya sudah mulai terlihat.`
+        : `Terima kasih sudah mencoba menjelaskan "${topic}" (${subtestCode}). Supaya makin tajam, coba tambahkan alasan atau 1 contoh konkret ya!`;
+
+  const followUp = SOCRATIC_PROMPTS[subtestCode] ?? SOCRATIC_PROMPTS.PU;
+  return {
+    reply: `${opener}\n\nPertanyaan Prof. Capy: ${followUp}`,
+    stars,
+    summaryFeedback: `Pemahaman "${topic}" (${subtestCode}) dinilai ${stars}/5 Bintang (mode respons cepat Prof. Capy).`,
+  };
+}
+
+function fail(error: string, status: number) {
+  return NextResponse.json({ ok: false, error }, { status });
+}
+
+export async function POST(request: NextRequest) {
+  if (!isSupabaseConfigured()) return fail("Supabase belum dikonfigurasi di server.", 500);
 
   const supabase = await createSupabaseServerClient();
   const {
     data: { user },
     error: authError,
   } = await supabase.auth.getUser();
-
-  if (authError || !user) {
-    return NextResponse.json(
-      { ok: false, error: "Silakan login terlebih dahulu." },
-      { status: 401 }
-    );
-  }
+  if (authError || !user) return fail("Silakan login terlebih dahulu.", 401);
 
   let body: {
     mode?: "feynman" | "micro-steps";
@@ -69,15 +91,16 @@ export async function POST(request: NextRequest) {
     topic?: string;
     topicGroup?: string;
     explanation?: string;
-    history?: IncomingMessage[];
-  };
+    history?: unknown;
+  } | null;
   try {
     body = await request.json();
   } catch {
-    return NextResponse.json(
-      { ok: false, error: "Body JSON tidak valid." },
-      { status: 400 }
-    );
+    return fail("Body JSON tidak valid.", 400);
+  }
+  // `null`/array/primitive JSON would crash on property access below.
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return fail("Body JSON tidak valid.", 400);
   }
 
   const mode = body.mode === "micro-steps" ? "micro-steps" : "feynman";
@@ -86,115 +109,82 @@ export async function POST(request: NextRequest) {
   const topic = String(body.topic ?? "").trim().slice(0, 140);
   const topicGroup = String(body.topicGroup ?? "").trim().slice(0, 120);
   const explanation = String(body.explanation ?? "").trim().slice(0, 4000);
-  const history = Array.isArray(body.history) ? body.history.slice(-8) : [];
+  // Validate every element: a null/odd entry used to throw outside any try/catch -> HTML 500.
+  const history: IncomingMessage[] = (Array.isArray(body.history) ? body.history : [])
+    .slice(-6)
+    .filter(
+      (m): m is IncomingMessage =>
+        !!m &&
+        typeof m === "object" &&
+        ((m as IncomingMessage).role === "user" || (m as IncomingMessage).role === "assistant") &&
+        typeof (m as IncomingMessage).content === "string"
+    )
+    .map((m) => ({ role: m.role, content: m.content.slice(0, 2000) }));
+
+  const apiKey = getGeminiKey();
 
   if (mode === "micro-steps") {
-    if (!topic) {
-      return NextResponse.json(
-        { ok: false, error: "Nama submateri tidak boleh kosong." },
-        { status: 400 }
-      );
-    }
+    if (!topic) return fail("Nama submateri tidak boleh kosong.", 400);
 
-    const apiKey = (process.env.GEMINI_API_KEY ?? "").trim();
-    if (!apiKey || apiKey === "your-gemini-api-key") {
-      return NextResponse.json({
+    const fallback = () =>
+      NextResponse.json({
         ok: true,
         source: "fallback",
         steps: buildFallbackMicroSteps(topic, topicGroup),
       });
-    }
+    if (!apiKey) return fallback();
 
     const microPrompt = [
-      "Kamu adalah Prof. Capy, asisten belajar UTBK-SNBT 2026 yang ramah dan praktis.",
+      "Kamu adalah Prof. Capy, asisten belajar UTBK-SNBT 2027 yang ramah dan praktis.",
       `Siswa merasa bingung atau berat untuk mulai belajar submateri "${topic}"${topicGroup ? ` (kelompok: ${topicGroup})` : ""} pada subtes ${subtestCode}.`,
       "Pecah topik ini menjadi TEPAT 3 langkah kecil berdurasi 5 menit masing-masing agar sangat mudah dimulai (low-friction).",
       "Gunakan Bahasa Indonesia yang santai, jelas, dan konkret. Jangan pakai emoji Unicode.",
       'Kembalikan STRICT JSON: { "steps": ["5 Menit 1: ...", "5 Menit 2: ...", "5 Menit 3: ..."] }',
     ].join("\n");
 
+    const r = await callGemini(apiKey, {
+      contents: [{ role: "user", parts: [{ text: microPrompt }] }],
+      generationConfig: {
+        temperature: 0.4,
+        maxOutputTokens: 500,
+        responseMimeType: "application/json",
+      },
+    });
+    if (!r.ok) return fallback();
     try {
-      for (const modelId of GEMINI_MODELS) {
-        const geminiRes = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${encodeURIComponent(apiKey)}`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              contents: [{ role: "user", parts: [{ text: microPrompt }] }],
-              generationConfig: {
-                temperature: 0.4,
-                responseMimeType: "application/json",
-              },
-            }),
-          }
-        );
-
-        if (!geminiRes.ok) {
-          if (
-            (geminiRes.status === 404 || geminiRes.status === 400) &&
-            modelId !== GEMINI_MODELS[GEMINI_MODELS.length - 1]
-          ) {
-            continue;
-          }
-          return NextResponse.json({
-            ok: true,
-            source: "fallback",
-            steps: buildFallbackMicroSteps(topic, topicGroup),
-          });
-        }
-
-        const geminiJson = await geminiRes.json();
-        const rawText = geminiJson?.candidates?.[0]?.content?.parts?.[0]?.text ?? "{}";
-        const parsed = JSON.parse(rawText) as { steps?: unknown };
-        const steps = Array.isArray(parsed.steps)
-          ? parsed.steps.map((s) => String(s).trim()).filter(Boolean).slice(0, 3)
-          : [];
-        if (steps.length > 0) {
-          return NextResponse.json({
-            ok: true,
-            source: "gemini",
-            model: modelId,
-            steps,
-          });
-        }
+      const parsed = JSON.parse(r.text || "{}") as { steps?: unknown };
+      const steps = Array.isArray(parsed.steps)
+        ? parsed.steps.map((s) => String(s).trim()).filter(Boolean).slice(0, 3)
+        : [];
+      if (steps.length > 0) {
+        return NextResponse.json({ ok: true, source: "gemini", model: r.model, steps });
       }
     } catch {
-      // Fallback below
+      // fall through to fallback
     }
+    return fallback();
+  }
 
+  if (!topic || !explanation) return fail("Isi topik dan penjelasanmu untuk Prof. Capy.", 400);
+
+  const feynmanFallback = () => {
+    const fb = buildFallbackFeynmanReply(subtestCode, topic, explanation, history.length);
     return NextResponse.json({
       ok: true,
       source: "fallback",
-      steps: buildFallbackMicroSteps(topic, topicGroup),
+      reply: fb.reply,
+      stars: fb.stars,
+      summaryFeedback: fb.summaryFeedback,
     });
-  }
-
-  if (!topic || !explanation) {
-    return NextResponse.json(
-      { ok: false, error: "Isi topik dan penjelasanmu untuk Prof. Capy." },
-      { status: 400 }
-    );
-  }
-
-  const apiKey = (process.env.GEMINI_API_KEY ?? "").trim();
-  if (!apiKey || apiKey === "your-gemini-api-key") {
-    return NextResponse.json(
-      {
-        ok: false,
-        error:
-          "GEMINI_API_KEY belum diatur di .env.local. Tambahkan GEMINI_API_KEY lalu restart server.",
-      },
-      { status: 503 }
-    );
-  }
+  };
+  if (!apiKey) return feynmanFallback();
 
   const transcript = history
     .map((m) => `${m.role === "user" ? "Siswa" : "Prof. Capy"}: ${m.content}`)
     .join("\n");
 
   const systemPrompt = [
-    "Kamu adalah Prof. Capy, tutor AI bergaya Socratic Feynman yang ramah, hangat, dan tajam untuk persiapan UTBK-SNBT 2026.",
+    "Kamu adalah Prof. Capy, tutor AI bergaya Socratic Feynman yang ramah, hangat, dan tajam untuk persiapan UTBK-SNBT 2027 (7 subtes, 160 soal, 195 menit).",
     `Subtes aktif: ${subtestCode} — ${subtestLabel}.`,
     `Topik yang sedang dijelaskan siswa: "${topic}".`,
     "Tugasmu:",
@@ -208,78 +198,30 @@ export async function POST(request: NextRequest) {
     ? `RIWAYAT DISKUSI:\n${transcript}\n\nPENJELASAN TERBARU SISWA:\n${explanation}`
     : `PENJELASAN SISWA:\n${explanation}`;
 
+  const r = await callGemini(apiKey, {
+    systemInstruction: { parts: [{ text: systemPrompt }] },
+    contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+    generationConfig: {
+      temperature: 0.45,
+      maxOutputTokens: 700,
+      responseMimeType: "application/json",
+    },
+  });
+  if (!r.ok) return feynmanFallback();
+
+  let parsed: Record<string, unknown>;
   try {
-    let lastError = "Gagal menghubungi Gemini API.";
-    for (const modelId of GEMINI_MODELS) {
-      const geminiRes = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: systemPrompt }] },
-            contents: [{ role: "user", parts: [{ text: userPrompt }] }],
-            generationConfig: {
-              temperature: 0.45,
-              responseMimeType: "application/json",
-            },
-          }),
-        }
-      );
-
-      if (!geminiRes.ok) {
-        const errText = await geminiRes.text();
-        lastError = parseGeminiErrorMessage(geminiRes.status, errText);
-        if (
-          (geminiRes.status === 404 || geminiRes.status === 400) &&
-          modelId !== GEMINI_MODELS[GEMINI_MODELS.length - 1]
-        ) {
-          continue;
-        }
-        return NextResponse.json({ ok: false, error: lastError }, { status: 502 });
-      }
-
-      const geminiJson = await geminiRes.json();
-      const rawText =
-        geminiJson?.candidates?.[0]?.content?.parts?.[0]?.text ?? "{}";
-
-      let parsed: Record<string, unknown>;
-      try {
-        parsed = JSON.parse(rawText) as Record<string, unknown>;
-      } catch {
-        return NextResponse.json(
-          { ok: false, error: `Respons JSON dari ${modelId} tidak valid.` },
-          { status: 502 }
-        );
-      }
-
-      const reply = String(parsed.reply ?? "").trim();
-      const rawStars = Math.round(Number(parsed.stars) || 3);
-      const stars = Math.min(5, Math.max(1, rawStars));
-      const summaryFeedback =
-        String(parsed.summaryFeedback ?? "").trim() ||
-        `Pemahaman topik ${topic} dinilai ${stars}/5 Bintang oleh Prof. Capy.`;
-
-      if (!reply) {
-        return NextResponse.json(
-          { ok: false, error: "Prof. Capy tidak mengembalikan jawaban. Coba lagi." },
-          { status: 502 }
-        );
-      }
-
-      return NextResponse.json({
-        ok: true,
-        model: modelId,
-        reply,
-        stars,
-        summaryFeedback,
-      });
-    }
-
-    return NextResponse.json({ ok: false, error: lastError }, { status: 502 });
-  } catch (err) {
-    const msg =
-      err instanceof Error ? err.message : "Terjadi kesalahan saat menghubungi Prof. Capy.";
-    return NextResponse.json({ ok: false, error: msg }, { status: 500 });
+    parsed = JSON.parse(r.text || "{}") as Record<string, unknown>;
+  } catch {
+    return feynmanFallback();
   }
+
+  const reply = String(parsed.reply ?? "").trim();
+  if (!reply) return feynmanFallback();
+  const stars = Math.min(5, Math.max(1, Math.round(Number(parsed.stars) || 3)));
+  const summaryFeedback =
+    String(parsed.summaryFeedback ?? "").trim() ||
+    `Pemahaman topik ${topic} dinilai ${stars}/5 Bintang oleh Prof. Capy.`;
+
+  return NextResponse.json({ ok: true, model: r.model, reply, stars, summaryFeedback });
 }

@@ -52,7 +52,6 @@ export function UtbkDashboardPanel({
     resetAllProgress,
     importJsonData,
     exportJsonString,
-    seedDemoProgress,
   } = useUtbkTrackerStore(userId, profileTargetDate);
 
   const countdown = formatUtbkCountdown(state.targetDate, dailyStudyMins);
@@ -66,14 +65,14 @@ export function UtbkDashboardPanel({
         <div className="min-w-0 flex-1 space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="font-pixel text-xs sm:text-sm text-[#D97724]">
-              PETA BELAJAR UTBK-SNBT 2026
+              PETA BELAJAR UTBK-SNBT 2027
             </h2>
             <PixelBadge tone="amber">
               {UTBK_2026_META.totalQuestions} SOAL • {UTBK_2026_META.totalMinutes} MENIT
             </PixelBadge>
           </div>
           <p className="text-xs sm:text-sm text-[#6e4e37]">
-            Ringkasan progres TPS vs LBM, prioritas belajar berikutnya, dan peta Bagian A–H.
+            Ringkasan progres TPS vs Literasi (160 soal • 195 menit), langkah belajar berikutnya, jadwal SNBT 2027, dan peta Bagian A–H.
           </p>
         </div>
 
@@ -121,7 +120,7 @@ export function UtbkDashboardPanel({
           <button
             type="button"
             onClick={() => setAboutModalOpen(true)}
-            aria-label="Tentang UTBK 2026 dan Legenda Prioritas"
+            aria-label="Tentang UTBK 2027 dan Legenda Prioritas"
             title="Tentang & Legenda Prioritas"
             className="inline-flex items-center gap-1 border border-[#5C4033]/50 bg-[#FAF3E6] rpg-subcard px-2.5 py-1.5 text-xs font-bold text-[#6e4e37] hover:text-[#2D1B10] cursor-pointer"
           >
@@ -155,7 +154,7 @@ export function UtbkDashboardPanel({
                 <div className="flex flex-wrap items-center gap-1.5">
                   <PixelBadge tone="berry">{nextP1.priority}</PixelBadge>
                   <PixelBadge tone="amber">Bagian {nextP1.section}</PixelBadge>
-                  {nextP1.isNew && <PixelBadge tone="moss">BARU 2026</PixelBadge>}
+                  {nextP1.isNew && <PixelBadge tone="moss">BARU 2027</PixelBadge>}
                   {nextP1.subtests.map((st) => (
                     <PixelBadge key={st} tone="wood">
                       {st}
@@ -171,7 +170,7 @@ export function UtbkDashboardPanel({
               </div>
             ) : (
               <p className="text-sm text-[#e8d6bc]">
-                Semua submateri UTBK-SNBT 2026 sudah selesai dipelajari.
+                Semua submateri UTBK-SNBT 2027 sudah selesai dipelajari.
               </p>
             )}
           </div>
@@ -323,7 +322,7 @@ export function UtbkDashboardPanel({
         <div className="rpg-subcard min-w-0 border border-[#5C4033]/50 bg-[#FAF3E6] p-3 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <span className="font-pixel text-[10px] text-[#3A7D44]">
-              KELOMPOK 2: LBM
+              KELOMPOK 2: LITERASI
             </span>
             <Layers className="h-4 w-4 shrink-0 text-[#3A7D44]" />
           </div>
@@ -346,7 +345,6 @@ export function UtbkDashboardPanel({
       <UtbkProgressExportModal
         open={exportModalOpen}
         onClose={() => setExportModalOpen(false)}
-        userId={userId}
         weightedMode={state.weightedMode}
         countdownLabel={countdown.badgeText}
         totalStats={totalStats}
@@ -356,14 +354,13 @@ export function UtbkDashboardPanel({
         onExportJson={exportJsonString}
         onImportJson={importJsonData}
         onResetProgress={resetAllProgress}
-        onSeedDemo={seedDemoProgress}
       />
 
       {/* Modal: Tentang & Legenda Prioritas */}
       <PixelModal
         open={aboutModalOpen}
         onClose={() => setAboutModalOpen(false)}
-        title="TENTANG UTBK 2026 & LEGENDA PRIORITAS"
+        title="TENTANG UTBK 2027 & LEGENDA PRIORITAS"
         footer={
           <PixelButton
             type="button"
@@ -377,11 +374,14 @@ export function UtbkDashboardPanel({
       >
         <div className="space-y-3 text-xs leading-relaxed">
           <div className="rpg-subcard border border-[#5C4033]/50 bg-[#FAF3E6] p-3">
-            <p className="font-bold">Struktur Resmi UTBK-SNBT 2026:</p>
+            <p className="font-bold">Struktur Resmi UTBK-SNBT 2027:</p>
             <p className="mt-1">
-              Total <strong>160 Soal</strong> dalam <strong>195 Menit</strong>,
-              terbagi menjadi <strong>Kelompok 1: TPS (90 Soal • 90 Menit)</strong>{" "}
-              dan <strong>Kelompok 2: LBM (70 Soal • 105 Menit)</strong>.
+              Total <strong>7 Subtes • 160 Soal • 195 Menit</strong>: Kelompok 1{" "}
+              <strong>TPS (90 Soal: PU 30, PPU 20, PBM 20, PK 20)</strong> dan Kelompok 2{" "}
+              <strong>Literasi (70 Soal: Literasi Ilmu Pengetahuan 30, LBE 20, PM 20)</strong>.
+            </p>
+            <p className="mt-1 text-[11px] text-[#6e4e37]">
+              Catatan: Rincian alokasi menit per subtes &amp; urutan prioritas P1–P3 bersifat estimasi/rekomendasi belajar pihak ketiga, bukan ketetapan resmi SNPMB.
             </p>
             <p className="mt-1">
               Format Soal: <em>{UTBK_2026_META.formats.join(", ")}</em>.

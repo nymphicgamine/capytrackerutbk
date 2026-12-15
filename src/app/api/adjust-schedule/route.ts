@@ -1,17 +1,24 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
+import { callGemini, getGeminiKey } from "@/lib/gemini";
 import { ALL_SUBMATERI, type PlaylistId } from "@/lib/curriculum-153";
 import {
   DAYS_OF_WEEK,
   DEFAULT_PLANNER_CONFIG,
   fallbackAdjustSchedule,
+  generateSevenDayPlan,
   groupSessionsIntoSevenDays,
+  makeDayLight15m,
+  shiftDayToRecharge,
+  skipSessionAndPullNext,
   type DayName,
   type PlannedSession,
   type PlannerConfig,
 } from "@/lib/planner";
 import type { UnderstandingLevel } from "@/lib/types";
+
+export const maxDuration = 60;
 
 const VALID_PLAYLISTS = new Set<string>([
   "matematika-dasar",
@@ -131,63 +138,49 @@ function sanitizeUpdatedDays(
   return out;
 }
 
+function fail(error: string, status: number) {
+  return NextResponse.json({ ok: false, error }, { status });
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === "object" && !Array.isArray(v);
+}
+
 export async function POST(request: NextRequest) {
-  if (!isSupabaseConfigured()) {
-    return NextResponse.json(
-      { ok: false, error: "Supabase is not configured." },
-      { status: 500 }
-    );
-  }
+  if (!isSupabaseConfigured()) return fail("Supabase belum dikonfigurasi di server.", 500);
 
   const supabase = await createSupabaseServerClient();
   const {
     data: { user },
     error: authError,
   } = await supabase.auth.getUser();
+  if (authError || !user) return fail("Sesi berakhir. Silakan login lagi.", 401);
 
-  if (authError || !user) {
-    return NextResponse.json(
-      { ok: false, error: "Authentication required." },
-      { status: 401 }
-    );
-  }
-
-  let body: {
-    feedbackText?: string;
-    config?: PlannerConfig;
-    sessions?: PlannedSession[];
-    statusBySubmateriId?: Record<string, UnderstandingLevel>;
-  };
+  let body: Record<string, unknown>;
   try {
-    body = await request.json();
+    const parsed = await request.json();
+    if (!isRecord(parsed)) return fail("Body JSON tidak valid.", 400);
+    body = parsed;
   } catch {
-    return NextResponse.json(
-      { ok: false, error: "Invalid JSON body." },
-      { status: 400 }
-    );
+    return fail("Body JSON tidak valid.", 400);
   }
 
   const feedbackText = String(body.feedbackText ?? "").trim().slice(0, 500);
-  if (!feedbackText) {
-    return NextResponse.json(
-      { ok: false, error: "Tulis dulu perubahan jadwal yang kamu mau." },
-      { status: 400 }
-    );
-  }
+  if (!feedbackText) return fail("Tulis dulu perubahan jadwal yang kamu mau.", 400);
 
-  const currentConfig = body.config ?? DEFAULT_PLANNER_CONFIG;
-  const currentSessions = Array.isArray(body.sessions) ? body.sessions : [];
-  const statusMap = body.statusBySubmateriId ?? {};
+  // Client input is untrusted: sanitize config and drop non-object sessions
+  // (a null entry used to crash `.filter((s) => s.completed)` -> HTML 500).
+  const currentConfig = sanitizeConfig(body.config, DEFAULT_PLANNER_CONFIG);
+  const currentSessions = (Array.isArray(body.sessions) ? body.sessions : []).filter(
+    (s): s is PlannedSession => isRecord(s)
+  );
+  const statusMap = (isRecord(body.statusBySubmateriId)
+    ? body.statusBySubmateriId
+    : {}) as Record<string, UnderstandingLevel>;
   const completedSessions = currentSessions.filter((s) => s.completed);
 
-  const apiKey = (process.env.GEMINI_API_KEY ?? "").trim();
-  if (!apiKey || apiKey === "your-gemini-api-key") {
-    const fb = fallbackAdjustSchedule(
-      feedbackText,
-      currentConfig,
-      currentSessions,
-      statusMap
-    );
+  const fallbackResponse = () => {
+    const fb = fallbackAdjustSchedule(feedbackText, currentConfig, currentSessions, statusMap);
     return NextResponse.json({
       ok: true,
       source: "fallback",
@@ -197,7 +190,10 @@ export async function POST(request: NextRequest) {
       updatedDays: groupSessionsIntoSevenDays(fb.nextSessions),
       nextSessions: fb.nextSessions,
     });
-  }
+  };
+
+  const apiKey = getGeminiKey();
+  if (!apiKey) return fallbackResponse();
 
   // Provide compact candidate submateri list so Gemini picks real 153-submateri entries
   const rank = (id: string) => {
@@ -209,108 +205,99 @@ export async function POST(request: NextRequest) {
   };
   const candidates = [...ALL_SUBMATERI]
     .sort((a, b) => rank(a.id) - rank(b.id))
-    .slice(0, 48)
+    .slice(0, 24)
     .map((s) => ({
       id: s.id,
       title: s.title,
       playlistId: s.playlistId,
-      playlistName: s.playlistName,
-      status: statusMap[s.id] ?? "belum",
     }));
 
   const currentDays = groupSessionsIntoSevenDays(currentSessions);
+  const todayBucket = currentDays[0];
 
   const prompt = [
-    "You are Capy, a warm, casual, encouraging UTBK/SNBT study buddy inside CAPYTRACKER.",
-    "Understand ANY casual, slangy, typo-filled Indonesian/English request without rigid syntax, such as:",
-    "- 'ah anjir aku udah belajar peluang kemarin bisa ga skrg belajar ini...' (skip/replace already-covered topic and pull the requested or next topic into today)",
-    "- 'lagi capek banget hari ini kosongin aja dong' (clear today into rest/recharge and shift topics forward)",
-    "- 'besok ada acara keluarga geser ke lusa ya' (shift tomorrow's sessions to day after tomorrow)",
-    "- 'hari ini pengen fokus LBE sama bacaan aja' (swap today's topics to LBE/LBI reading)",
-    "Rules:",
-    "1. NEVER delete or uncheck any session where completed=true.",
-    "2. Keep all 7 days in updatedDays with their original dateIso and dayLabel. A rest day simply has sessions: [].",
-    "3. When adding or swapping topics, ONLY use submateriId, title, playlistId, and playlistName from CANDIDATE_SUBMATERI (or existing sessions).",
-    "4. Keep startTime in HH:MM (24-hour format) and durationMins between 15 and 60.",
-    "5. Return STRICT JSON matching this exact object shape (in warm casual Bahasa Indonesia for summary, no Unicode emoji):",
-    '{ "summary": "1-2 casual encouraging Indonesian sentences from Capy confirming exact change", "changes": ["bullet 1", "bullet 2"], "nextConfig": { "weekdayHours": number, "weekendHours": number, "sessionDurationMins": 25|40|50|60, "startTime": "HH:MM", "restDay": "Senin"|"Selasa"|"Rabu"|"Kamis"|"Jumat"|"Sabtu"|"Minggu"|"None", "focusPlaylist": "ALL"|"matematika-dasar"|"logika-dasar"|"bahasa-inggris"|"bhs-indonesia-dasar" }, "updatedDays": [ { "dayIndex": number, "dayLabel": string, "dateIso": "YYYY-MM-DD", "sessions": [ { "id": string, "dayIndex": number, "dayLabel": string, "dateIso": "YYYY-MM-DD", "startTime": "HH:MM", "durationMins": number, "submateriId": string, "title": string, "playlistId": string, "playlistName": string, "completed": boolean } ] } ] }',
-    "",
-    `USER REQUEST: ${JSON.stringify(feedbackText)}`,
-    `CURRENT_CONFIG: ${JSON.stringify(currentConfig)}`,
-    `CURRENT_7_DAY_PLAN: ${JSON.stringify(currentDays)}`,
-    `CANDIDATE_SUBMATERI: ${JSON.stringify(candidates)}`,
+    "You are Capy, a casual, encouraging UTBK/SNBT study buddy inside CAPYTRACKER.",
+    "Interpret the user's Indonesian/English schedule request and return compact JSON (<= 350 tokens).",
+    "Never echo the full 7-day plan; return only config updates + action:",
+    '- action: "none" | "rest_today" | "light_today" | "skip_today" | "regenerate"',
+    '- pickSubmateriId: optional id from CANDIDATES if user asks for a specific topic today',
+    'STRICT JSON: { "summary": "1-2 casual Indonesian sentences (no emoji)", "changes": ["bullet"], "action": "none|rest_today|light_today|skip_today|regenerate", "pickSubmateriId": string|null, "nextConfig": { "weekdayHours": number, "weekendHours": number, "sessionDurationMins": 25|40|50|60, "startTime": "HH:MM", "restDay": "Senin"|"Selasa"|"Rabu"|"Kamis"|"Jumat"|"Sabtu"|"Minggu"|"None", "focusPlaylist": "ALL"|"matematika-dasar"|"logika-dasar"|"bahasa-inggris"|"bhs-indonesia-dasar" } }',
+    `USER: ${JSON.stringify(feedbackText)}`,
+    `CONFIG: ${JSON.stringify(currentConfig)}`,
+    `CANDIDATES: ${JSON.stringify(candidates)}`,
   ].join("\n");
 
-  const GEMINI_MODELS = ["gemini-3.8-flash", "gemini-2.5-flash"] as const;
+  const r = await callGemini(apiKey, {
+    contents: [{ role: "user", parts: [{ text: prompt }] }],
+    generationConfig: {
+      temperature: 0.3,
+      maxOutputTokens: 600,
+      responseMimeType: "application/json",
+    },
+  });
+  if (!r.ok) return fallbackResponse();
 
   try {
-    let geminiRes: Response | null = null;
-    for (const modelId of GEMINI_MODELS) {
-      const candidateRes = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: [{ role: "user", parts: [{ text: prompt }] }],
-            generationConfig: {
-              temperature: 0.35,
-              responseMimeType: "application/json",
-            },
-          }),
-        }
-      );
-      geminiRes = candidateRes;
-      if (candidateRes.ok) break;
-      if (candidateRes.status !== 404 && candidateRes.status !== 400) break;
-    }
-
-    if (!geminiRes || !geminiRes.ok) {
-      const fb = fallbackAdjustSchedule(
-        feedbackText,
-        currentConfig,
-        currentSessions,
-        statusMap
-      );
-      return NextResponse.json({
-        ok: true,
-        source: "fallback",
-        summary: fb.summary,
-        changes: fb.changes,
-        nextConfig: fb.nextConfig,
-        updatedDays: groupSessionsIntoSevenDays(fb.nextSessions),
-        nextSessions: fb.nextSessions,
-      });
-    }
-
-    const geminiJson = await geminiRes.json();
-    const rawOut =
-      geminiJson?.candidates?.[0]?.content?.parts?.[0]?.text ?? "{}";
-    const parsed = JSON.parse(rawOut) as Record<string, unknown>;
-
+    const parsed = JSON.parse(r.text || "{}") as Record<string, unknown>;
     const nextConfig = sanitizeConfig(parsed.nextConfig, currentConfig);
-    const sanitizedSessions = sanitizeUpdatedDays(
-      parsed.updatedDays,
-      completedSessions
-    );
+    const action = String(parsed.action ?? "none");
+    const pickId = String(parsed.pickSubmateriId ?? "").trim();
+    const pickedItem = SUBMATERI_BY_ID.get(pickId);
 
-    if (!sanitizedSessions) {
-      const fb = fallbackAdjustSchedule(
-        feedbackText,
-        currentConfig,
+    let nextSessions = currentSessions;
+    if (action === "rest_today" && todayBucket) {
+      nextSessions = shiftDayToRecharge(
         currentSessions,
+        todayBucket.dateIso,
+        currentDays,
+        nextConfig,
+        []
+      ).nextSessions;
+    } else if (action === "light_today" && todayBucket) {
+      nextSessions = makeDayLight15m(
+        currentSessions,
+        todayBucket.dateIso,
+        currentDays,
+        nextConfig
+      ).nextSessions;
+    } else if (action === "skip_today" && todayBucket) {
+      nextSessions = skipSessionAndPullNext(
+        currentSessions,
+        todayBucket.dateIso,
+        currentDays,
+        nextConfig,
         statusMap
-      );
-      return NextResponse.json({
-        ok: true,
-        source: "fallback",
-        summary: fb.summary,
-        changes: fb.changes,
-        nextConfig: fb.nextConfig,
-        updatedDays: groupSessionsIntoSevenDays(fb.nextSessions),
-        nextSessions: fb.nextSessions,
-      });
+      ).nextSessions;
+    } else if (action === "regenerate") {
+      const fresh = generateSevenDayPlan(nextConfig, statusMap);
+      const doneKeys = new Set(completedSessions.map((s) => `${s.dateIso}:${s.submateriId}`));
+      nextSessions = [
+        ...completedSessions,
+        ...fresh.filter((s) => !doneKeys.has(`${s.dateIso}:${s.submateriId}`)),
+      ];
     }
+
+    if (pickedItem && todayBucket) {
+      const openIdx = nextSessions.findIndex(
+        (s) => s.dateIso === todayBucket.dateIso && !s.completed
+      );
+      if (openIdx >= 0) {
+        nextSessions = nextSessions.map((s, i) =>
+          i === openIdx
+            ? {
+                ...s,
+                submateriId: pickedItem.id,
+                title: pickedItem.title,
+                playlistId: pickedItem.playlistId,
+                playlistName: pickedItem.playlistName,
+              }
+            : s
+        );
+      }
+    }
+
+    const sanitized =
+      sanitizeUpdatedDays(parsed.updatedDays, completedSessions) ?? nextSessions;
 
     const summary =
       String(parsed.summary ?? "").trim() ||
@@ -325,24 +312,10 @@ export async function POST(request: NextRequest) {
       summary,
       changes,
       nextConfig,
-      updatedDays: groupSessionsIntoSevenDays(sanitizedSessions),
-      nextSessions: sanitizedSessions,
+      updatedDays: groupSessionsIntoSevenDays(sanitized),
+      nextSessions: sanitized,
     });
   } catch {
-    const fb = fallbackAdjustSchedule(
-      feedbackText,
-      currentConfig,
-      currentSessions,
-      statusMap
-    );
-    return NextResponse.json({
-      ok: true,
-      source: "fallback",
-      summary: fb.summary,
-      changes: fb.changes,
-      nextConfig: fb.nextConfig,
-      updatedDays: groupSessionsIntoSevenDays(fb.nextSessions),
-      nextSessions: fb.nextSessions,
-    });
+    return fallbackResponse();
   }
 }

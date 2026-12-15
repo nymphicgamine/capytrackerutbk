@@ -24,6 +24,8 @@ import {
 } from "@/lib/types";
 import { IsometricCabinSvg } from "./IsometricCabinSvg";
 import { PixelCapybaraSprite } from "./PixelCapybaraSprite";
+import { useCapybaraLoadout } from "@/lib/useCapybaraLoadout";
+import { resolveProfileUsername } from "@/lib/username";
 import { FriendsPopover } from "./FriendsPopover";
 import { BurrowChatPanel } from "./BurrowChatPanel";
 import { PixelIcon, type PixelIconName } from "./ui/PixelIcons";
@@ -142,8 +144,13 @@ export function BurrowRoom({
   todayStudyMinutes = 0,
 }: BurrowRoomProps) {
   const { profile, progression, capybara, friendsSchemaReady, unreadSharedCount } = data;
-  const greetingName =
-    profile.preferred_study_name?.trim() || profile.display_name;
+  const { loadout: capyLoadout } = useCapybaraLoadout(profile.id, {
+    fur: capybara.equipped_fur ?? undefined,
+    head: capybara.equipped_accessory ?? "yuzu",
+    outfit: capybara.equipped_outfit ?? null,
+    unlocked: capybara.unlocked_items ?? undefined,
+  });
+  const greetingName = resolveProfileUsername(profile);
 
   const [friends, setFriends] = useState<AcceptedFriend[]>(data.friends);
   const [onlineFriends, setOnlineFriends] = useState<OnlineFriendPresence[]>(
@@ -776,7 +783,11 @@ export function BurrowRoom({
               <PixelCapybaraSprite
                 className="h-14 w-14 sm:h-16 sm:w-16 drop-shadow-[0_3px_0_rgba(38,23,16,0.75)]"
                 mood={capybara.mood}
-                accessory={capybara.equipped_accessory}
+                fur={capyLoadout.fur}
+                accessory={capyLoadout.head}
+                outfit={capyLoadout.outfit}
+                prop={capyLoadout.prop}
+                face={capyLoadout.face}
                 variantIndex={0}
                 flipX={facing === "left"}
               />

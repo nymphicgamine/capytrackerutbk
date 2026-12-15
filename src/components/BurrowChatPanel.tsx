@@ -414,7 +414,7 @@ export function BurrowChatPanel({
                     <span className="font-bold text-[#3b261c]">
                       {isMine ? "Kamu" : msg.sender_name}
                     </span>
-                    <span className="text-[#8c583a]">{timeLabel}</span>
+                    <span className="text-[#8c583a]" suppressHydrationWarning>{timeLabel}</span>
                   </div>
                   {msg.text && (
                     <p className="whitespace-pre-wrap break-words leading-relaxed">

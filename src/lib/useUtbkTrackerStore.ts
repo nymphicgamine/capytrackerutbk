@@ -47,63 +47,6 @@ export interface UtbkTrackerState {
 }
 
 const SYNC_EVENT = "capytracker-utbk2026-sync";
-const THEME_KEY = "capytracker_theme_v1";
-const WALLPAPER_KEY = "capytracker_wallpaper_v1";
-const WALLPAPER_SYNC_EVENT = "capytracker-wallpaper-sync";
-const COMFORT_KEY = "capytracker_comfort_v1";
-const COMFORT_SYNC_EVENT = "capytracker-comfort-sync";
-
-export interface ComfortPrefs {
-  readingComfort: boolean;
-  focusMode: boolean;
-  reducedMotion: boolean;
-}
-
-const DEFAULT_COMFORT_PREFS: ComfortPrefs = {
-  readingComfort: false,
-  focusMode: false,
-  reducedMotion: false,
-};
-
-function applyComfortToDom(prefs: ComfortPrefs) {
-  document.documentElement.dataset.readingComfort = prefs.readingComfort ? "true" : "false";
-  document.documentElement.dataset.focusMode = prefs.focusMode ? "true" : "false";
-  document.documentElement.dataset.reducedMotion = prefs.reducedMotion ? "true" : "false";
-}
-
-export type WallpaperId = "krem" | "moss" | "langit" | "lavender" | "malam";
-
-export interface WallpaperTheme {
-  id: WallpaperId;
-  label: string;
-  swatch: string;
-  dotSwatch: string;
-  isDark: boolean;
-}
-
-export const WALLPAPER_THEMES: readonly WallpaperTheme[] = [
-  { id: "krem", label: "Jurnal Krem", swatch: "#FBF6EC", dotSwatch: "#E4D3B5", isDark: false },
-  { id: "moss", label: "Hutan Moss", swatch: "#EEF5EE", dotSwatch: "#CCE0CD", isDark: false },
-  { id: "langit", label: "Langit Pagi", swatch: "#EEF4FA", dotSwatch: "#CBDCEE", isDark: false },
-  { id: "lavender", label: "Senja Lavender", swatch: "#F4F0FA", dotSwatch: "#DBD1EC", isDark: false },
-  { id: "malam", label: "Malam Burrow", swatch: "#1B1512", dotSwatch: "#2F241D", isDark: true },
-] as const;
-
-function isValidWallpaperId(value: string | null): value is WallpaperId {
-  return (
-    value === "krem" ||
-    value === "moss" ||
-    value === "langit" ||
-    value === "lavender" ||
-    value === "malam"
-  );
-}
-
-function applyWallpaperToDom(id: WallpaperId) {
-  const theme = id === "malam" ? "dark" : "light";
-  document.documentElement.dataset.wallpaper = id;
-  document.documentElement.dataset.theme = theme;
-}
 
 function todayIsoDate(): string {
   const now = new Date();
@@ -132,7 +75,7 @@ export function buildDefaultTrackerState(
   return {
     version: 1,
     weightedMode: false,
-    targetDate: initialTargetDate || "2027-04-21",
+    targetDate: initialTargetDate || "2027-04-20",
     planStartDate: today,
     progress,
     weekOverrides: {},
@@ -322,101 +265,6 @@ function sanitizeImportedState(
   };
 }
 
-export function useThemeMode() {
-  const [wallpaper, setWallpaperState] = useState<WallpaperId>("krem");
-
-  useEffect(() => {
-    const savedWp = window.localStorage.getItem(WALLPAPER_KEY);
-    const savedLegacy = window.localStorage.getItem(THEME_KEY);
-    const next: WallpaperId = isValidWallpaperId(savedWp)
-      ? savedWp
-      : savedLegacy === "dark"
-        ? "malam"
-        : "krem";
-    setWallpaperState(next);
-    applyWallpaperToDom(next);
-
-    const onWallpaperSync = (e: Event) => {
-      const detail = (e as CustomEvent<WallpaperId>).detail;
-      if (isValidWallpaperId(detail)) {
-        setWallpaperState(detail);
-        applyWallpaperToDom(detail);
-      }
-    };
-    window.addEventListener(WALLPAPER_SYNC_EVENT, onWallpaperSync);
-    return () => window.removeEventListener(WALLPAPER_SYNC_EVENT, onWallpaperSync);
-  }, []);
-
-  const setWallpaper = useCallback((next: WallpaperId) => {
-    setWallpaperState(next);
-    window.localStorage.setItem(WALLPAPER_KEY, next);
-    window.localStorage.setItem(THEME_KEY, next === "malam" ? "dark" : "light");
-    applyWallpaperToDom(next);
-    window.dispatchEvent(new CustomEvent(WALLPAPER_SYNC_EVENT, { detail: next }));
-  }, []);
-
-  const toggleTheme = useCallback(() => {
-    setWallpaper(wallpaper === "malam" ? "krem" : "malam");
-  }, [wallpaper, setWallpaper]);
-
-  return {
-    theme: wallpaper === "malam" ? ("dark" as const) : ("light" as const),
-    wallpaper,
-    setWallpaper,
-    toggleTheme,
-  };
-}
-
-export function useComfortPrefs() {
-  const [prefs, setPrefs] = useState<ComfortPrefs>(DEFAULT_COMFORT_PREFS);
-
-  useEffect(() => {
-    try {
-      const raw = window.localStorage.getItem(COMFORT_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<ComfortPrefs>;
-        const next: ComfortPrefs = {
-          readingComfort: Boolean(parsed.readingComfort),
-          focusMode: Boolean(parsed.focusMode),
-          reducedMotion: Boolean(parsed.reducedMotion),
-        };
-        setPrefs(next);
-        applyComfortToDom(next);
-      } else {
-        applyComfortToDom(DEFAULT_COMFORT_PREFS);
-      }
-    } catch {
-      applyComfortToDom(DEFAULT_COMFORT_PREFS);
-    }
-
-    const onSync = (e: Event) => {
-      const detail = (e as CustomEvent<ComfortPrefs>).detail;
-      if (detail) {
-        setPrefs(detail);
-        applyComfortToDom(detail);
-      }
-    };
-    window.addEventListener(COMFORT_SYNC_EVENT, onSync);
-    return () => window.removeEventListener(COMFORT_SYNC_EVENT, onSync);
-  }, []);
-
-  const updateComfort = useCallback((patch: Partial<ComfortPrefs>) => {
-    setPrefs((prev) => {
-      const next = { ...prev, ...patch };
-      try {
-        window.localStorage.setItem(COMFORT_KEY, JSON.stringify(next));
-      } catch {
-        // Ignore quota error
-      }
-      applyComfortToDom(next);
-      window.dispatchEvent(new CustomEvent(COMFORT_SYNC_EVENT, { detail: next }));
-      return next;
-    });
-  }, []);
-
-  return { prefs, updateComfort };
-}
-
 export function useUtbkTrackerStore(
   userId: string,
   profileTargetDate?: string | null
@@ -552,22 +400,27 @@ export function useUtbkTrackerStore(
     [userId]
   );
 
+  // Always-latest state so commitState can compute `next` once and run side effects
+  // outside the setState updater (updaters must stay pure: StrictMode runs them twice,
+  // and dispatching events inside one updates other components mid-render).
+  const stateRef = useRef(state);
+  stateRef.current = state;
+
   const commitState = useCallback(
     (
       updater: (prev: UtbkTrackerState) => UtbkTrackerState,
       changedTargetDate?: string
     ) => {
-      setState((prev) => {
-        const next = updater(prev);
-        try {
-          window.localStorage.setItem(storageKey, JSON.stringify(next));
-          window.dispatchEvent(new CustomEvent(SYNC_EVENT, { detail: next }));
-        } catch {
-          // Ignore quota error
-        }
-        persistRemote(next, changedTargetDate);
-        return next;
-      });
+      const next = updater(stateRef.current);
+      stateRef.current = next;
+      setState(next);
+      try {
+        window.localStorage.setItem(storageKey, JSON.stringify(next));
+      } catch {
+        // Ignore quota error
+      }
+      window.dispatchEvent(new CustomEvent(SYNC_EVENT, { detail: next }));
+      persistRemote(next, changedTargetDate);
     },
     [storageKey, persistRemote]
   );
@@ -728,63 +581,6 @@ export function useUtbkTrackerStore(
     return JSON.stringify(state, null, 2);
   }, [state]);
 
-  const seedDemoProgress = useCallback(() => {
-    const today = todayIsoDate();
-    const p1Items = UTBK_2026_SUBMATERI.filter((i) => i.priority === "P1").slice(0, 12);
-    const sampleLogs: SubtestTryoutLog[] = [
-      {
-        id: `demo-to-1-${Date.now()}`,
-        tanggal: today,
-        subtes: "PU",
-        benar: 23,
-        total: 30,
-        waktuMenit: 28,
-        kategoriSalah: "Konsep",
-        skorPersen: 77,
-        skorUtbk: 767,
-      },
-      {
-        id: `demo-to-2-${Date.now()}`,
-        tanggal: today,
-        subtes: "PK",
-        benar: 15,
-        total: 20,
-        waktuMenit: 20,
-        kategoriSalah: "Hitung",
-        skorPersen: 75,
-        skorUtbk: 750,
-      },
-      {
-        id: `demo-to-3-${Date.now()}`,
-        tanggal: today,
-        subtes: "LBE",
-        benar: 16,
-        total: 20,
-        waktuMenit: 20,
-        kategoriSalah: "Waktu",
-        skorPersen: 80,
-        skorUtbk: 800,
-      },
-    ];
-
-    commitState((prev) => {
-      const nextProgress = { ...prev.progress };
-      p1Items.forEach((item, idx) => {
-        nextProgress[item.id] = {
-          status: idx < 10 ? "Selesai" : "Sedang",
-          stars: idx < 10 ? (idx % 2 === 0 ? 5 : 4) : 3,
-          note: idx === 0 ? "Fokus ketelitian aljabar & sifat bilangan." : nextProgress[item.id]?.note ?? "",
-          last_reviewed_at: today,
-        };
-      });
-      return {
-        ...prev,
-        progress: nextProgress,
-        tryoutLogs: [...prev.tryoutLogs, ...sampleLogs],
-      };
-    });
-  }, [commitState]);
-
   // Derived analytics
   const analytics = useMemo(() => {
     const totalStats = computeProgressPct(
@@ -881,6 +677,5 @@ export function useUtbkTrackerStore(
     resetAllProgress,
     importJsonData,
     exportJsonString,
-    seedDemoProgress,
   };
 }

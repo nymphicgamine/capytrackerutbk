@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -51,8 +51,43 @@ export function AnalitikClient({
   profileTargetDate?: string | null;
 }) {
   const { pushToast } = useToast();
-  const { state, hydrated, addTryoutLog, deleteTryoutLog } =
+  const { state, hydrated, analytics, addTryoutLog, deleteTryoutLog } =
     useUtbkTrackerStore(userId, profileTargetDate);
+  const [routeViews, setRouteViews] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(
+        `capytracker_route_views_v1:${userId || "guest"}`
+      );
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, number>;
+        if (parsed && typeof parsed === "object") setRouteViews(parsed);
+      }
+    } catch {
+      // Ignore malformed storage
+    }
+  }, [userId]);
+
+  const studyEfficiency = useMemo(() => {
+    const totalQuestions = state.tryoutLogs.reduce((acc, l) => acc + l.total, 0);
+    const totalCorrect = state.tryoutLogs.reduce((acc, l) => acc + l.benar, 0);
+    const totalMins = state.tryoutLogs.reduce((acc, l) => acc + l.waktuMenit, 0);
+    const avgAccuracy =
+      totalQuestions > 0 ? Math.round((totalCorrect / totalQuestions) * 100) : 0;
+    const minsPerQuestion =
+      totalQuestions > 0 ? Number((totalMins / totalQuestions).toFixed(2)) : 0;
+    const materialViews =
+      (routeViews["/materials"] ?? 0) +
+      (routeViews["/study-map"] ?? 0) +
+      (routeViews["/question-bank"] ?? 0);
+    return {
+      totalQuestions,
+      avgAccuracy,
+      minsPerQuestion,
+      materialViews,
+    };
+  }, [state.tryoutLogs, routeViews]);
 
   // Logger Form State
   const [tanggal, setTanggal] = useState(() =>
@@ -145,10 +180,53 @@ export function AnalitikClient({
   }, [state.tryoutLogs]);
 
   return (
-    <div className="space-y-5">
+    <div className="min-w-0 space-y-5">
+      {/* 0. USER STUDY ANALYTICS: PROGRESS, ACCURACY, EFFICIENCY & MATERIAL VIEWS */}
+      <PixelCard
+        title="RINGKASAN ANALITIK & EFISIENSI BELAJAR"
+        subtitle="Progres kurikulum, akurasi soal, kecepatan rata-rata, dan frekuensi akses ruang belajar."
+        badge={<PixelBadge tone="moss">{analytics.totalStats.pct}% KURIKULUM</PixelBadge>}
+      >
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+          <div className="rpg-subcard border border-[#5C4033]/50 bg-[#FAF3E6] p-3">
+            <p className="font-pixel text-[9px] text-[#3A7D44]">AKURASI RATA-RATA</p>
+            <p className="mt-1 font-retro text-3xl font-bold leading-none">
+              {studyEfficiency.totalQuestions > 0 ? `${studyEfficiency.avgAccuracy}%` : "-"}
+            </p>
+            <p className="mt-1 text-[11px] text-[var(--ink-muted)]">
+              {studyEfficiency.totalQuestions > 0
+                ? `Dari ${studyEfficiency.totalQuestions} soal tryout tercatat`
+                : "Catat minimal 1 tryout untuk hitung akurasi"}
+            </p>
+          </div>
+
+          <div className="rpg-subcard border border-[#5C4033]/50 bg-[#FAF3E6] p-3">
+            <p className="font-pixel text-[9px] text-[#D97724]">EFISIENSI KECEPATAN</p>
+            <p className="mt-1 font-retro text-3xl font-bold leading-none">
+              {studyEfficiency.totalQuestions > 0
+                ? `${studyEfficiency.minsPerQuestion} m/soal`
+                : "-"}
+            </p>
+            <p className="mt-1 text-[11px] text-[var(--ink-muted)]">
+              Target ideal UTBK: ~1,2 menit/soal
+            </p>
+          </div>
+
+          <div className="rpg-subcard border border-[#5C4033]/50 bg-[#FAF3E6] p-3">
+            <p className="font-pixel text-[9px] text-[#4A7C9B]">FREKUENSI AKSES MATERI</p>
+            <p className="mt-1 font-retro text-3xl font-bold leading-none">
+              {studyEfficiency.materialViews}x
+            </p>
+            <p className="mt-1 text-[11px] text-[var(--ink-muted)]">
+              Total kunjungan Peta Belajar, Bank Materi &amp; Bank Soal
+            </p>
+          </div>
+        </div>
+      </PixelCard>
+
       {/* 1. PEMETAAN 7 SUBTES (2 GROUPED CARDS: TPS vs LBM) */}
       <PixelCard
-        title="PEMETAAN 7 SUBTES UTBK-SNBT 2026 (TPS vs LBM)"
+        title="PEMETAAN 7 SUBTES UTBK-SNBT 2027 (TPS vs LITERASI)"
         subtitle={`Total ${UTBK_2026_META.totalQuestions} Soal • ${UTBK_2026_META.totalMinutes} Menit | Format: ${UTBK_2026_META.formats.join(" • ")}`}
         badge={<PixelBadge tone="amber">2 KELOMPOK • 7 SUBTES</PixelBadge>}
       >

@@ -304,7 +304,7 @@ export function QuestionBankClient({
           : prev
       );
 
-      pushToast(`Generated ${inserted.length} UTBK-SNBT 2026 questions!`, "success");
+      pushToast(`Generated ${inserted.length} UTBK-SNBT 2027 questions!`, "success");
       return inserted as GeneratedQuestionRow[];
     } catch (err) {
       const msg =
@@ -1087,7 +1087,7 @@ export function QuestionBankClient({
                     </div>
                   </div>
 
-                  <p className="reading-passage text-sm sm:text-base font-semibold leading-relaxed text-[#2a1810]">
+                  <p className="text-sm sm:text-base font-semibold leading-relaxed text-[#2a1810]">
                     {q.prompt}
                   </p>
 
@@ -1148,7 +1148,7 @@ export function QuestionBankClient({
                       <p className="font-pixel text-[10px] text-[#4e8b57]">
                         EXPLANATION (KEY: {OPTION_LETTERS[q.correct_index]})
                       </p>
-                      <p className="reading-passage mt-2 leading-relaxed text-[#2a1810]">
+                      <p className="mt-2 leading-relaxed text-[#2a1810]">
                         {q.explanation}
                       </p>
                     </div>
@@ -1195,7 +1195,7 @@ export function QuestionBankClient({
                   </span>
                 </div>
 
-                <p className="reading-passage text-sm sm:text-base font-semibold leading-relaxed text-[#2a1810]">
+                <p className="text-sm sm:text-base font-semibold leading-relaxed text-[#2a1810]">
                   {questions[cbtIdx].prompt}
                 </p>
 

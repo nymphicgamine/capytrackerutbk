@@ -43,12 +43,12 @@ export async function middleware(request: NextRequest) {
     },
   });
 
+  // shortcut: cookie session check in middleware avoids 500ms getUser() hop (RSC/API still call getUser + RLS), upgrade if public pages need verified user claims in middleware
   const {
-    data: { user },
-    error,
-  } = await supabase.auth.getUser();
+    data: { session },
+  } = await supabase.auth.getSession();
 
-  const decision = decideAuthRoute(pathname, true, Boolean(user && !error));
+  const decision = decideAuthRoute(pathname, true, Boolean(session?.user));
   if (decision.action === "redirect") {
     const redirectUrl = request.nextUrl.clone();
     redirectUrl.pathname = decision.pathname;
@@ -66,6 +66,6 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
+    "/((?!api/|_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
   ],
 };

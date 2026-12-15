@@ -8,8 +8,11 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
+  ChevronLeft,
+  ChevronRight,
   Flame,
   Languages,
+  Layers,
   Pause,
   Play,
   Plus,
@@ -23,6 +26,8 @@ import {
 } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { awardUserRewards } from "@/lib/progression";
+import { playSfx } from "@/lib/sfx";
+import { resolveProfileUsername } from "@/lib/username";
 import {
   BALON_HELIUM_POOL,
   ENGLISH_BREAKFAST_SNIPPETS,
@@ -30,6 +35,7 @@ import {
   countHabitCompletions,
   getTodayIsoLocal,
   type DailyHabitLogRow,
+  type KbbiBakuPair,
   type UserVocabularyRow,
 } from "@/lib/phase3-data";
 import type { BurrowData } from "@/lib/types";
@@ -183,25 +189,25 @@ export function HabitsClient({
     if (reward) {
       const res = await awardUserRewards(supabase, userId, reward.xp, reward.coins);
       // Increment streak once per calendar day when first habit completes
+      let streakBumped = false;
       if (data.progression.last_study_date !== todayIso) {
-        await supabase
+        const { error: streakErr } = await supabase
           .from("user_progression")
           .update({
             streak: data.progression.streak + 1,
             last_study_date: todayIso,
           })
           .eq("user_id", userId);
+        if (!streakErr) streakBumped = true;
       }
+      const levelPart = res.data?.leveledUp ? ` • Naik Level! Lv.${res.data.level}` : "";
+      const streakPart = streakBumped ? " • Streak Bertambah!" : "";
+      pushToast(
+        `${reward.label} selesai! +${reward.xp} XP & +${reward.coins} Koin${levelPart}${streakPart}`,
+        "success"
+      );
       if (res.data) {
-        pushToast(
-          `${reward.label} selesai! +${reward.xp} XP & +${reward.coins} Koin${
-            res.data.leveledUp ? ` • NAIK KE LV.${res.data.level}!` : ""
-          }`,
-          "success"
-        );
         router.refresh();
-      } else {
-        pushToast(`${reward.label} tercatat! (+${reward.xp} XP, +${reward.coins} Koin)`, "success");
       }
     }
   }
@@ -239,26 +245,57 @@ export function HabitsClient({
   const [newMeaning, setNewMeaning] = useState("");
   const [addingVocab, setAddingVocab] = useState(false);
 
-  /* ---------------- 3. KAMUS SAKU KATA BAKU KBBI ---------------- */
+  /* ---------------- 3. KAMUS SAKU KATA BAKU KBBI & FLASHCARD DECK ---------------- */
   const kbbiStorageKey = `capytracker_kbbi_v1:${userId || "guest"}`;
+  const kbbiCustomKey = `capytracker_kbbi_custom_v1:${userId || "guest"}`;
+  const kbbiDeckKey = `capytracker_kbbi_deck_v1:${userId || "guest"}`;
+
   const [kbbiSearch, setKbbiSearch] = useState("");
   const [kbbiState, setKbbiState] = useState<
     Record<string, { hafal: boolean; note: string }>
   >({});
+  const [customKbbiPairs, setCustomKbbiPairs] = useState<KbbiBakuPair[]>([]);
+  const [deckIds, setDeckIds] = useState<string[]>([
+    "kbbi-risiko",
+    "kbbi-praktik",
+    "kbbi-analisis",
+    "kbbi-sekadar",
+    "kbbi-antre",
+  ]);
+  const [kbbiTab, setKbbiTab] = useState<"kamus" | "flashcard">("kamus");
+  const [cardIdx, setCardIdx] = useState(0);
+  const [cardFlipped, setCardFlipped] = useState(false);
+
+  const [customBaku, setCustomBaku] = useState("");
+  const [customTidakBaku, setCustomTidakBaku] = useState("");
+  const [customArti, setCustomArti] = useState("");
 
   useEffect(() => {
     try {
       const raw = window.localStorage.getItem(kbbiStorageKey);
       if (raw) {
         const parsed = JSON.parse(raw) as Record<string, { hafal: boolean; note: string }>;
-        if (parsed && typeof parsed === "object") {
-          setKbbiState(parsed);
-        }
+        if (parsed && typeof parsed === "object") setKbbiState(parsed);
+      }
+      const rawCustom = window.localStorage.getItem(kbbiCustomKey);
+      if (rawCustom) {
+        const parsedCustom = JSON.parse(rawCustom) as KbbiBakuPair[];
+        if (Array.isArray(parsedCustom)) setCustomKbbiPairs(parsedCustom);
+      }
+      const rawDeck = window.localStorage.getItem(kbbiDeckKey);
+      if (rawDeck) {
+        const parsedDeck = JSON.parse(rawDeck) as string[];
+        if (Array.isArray(parsedDeck)) setDeckIds(parsedDeck);
       }
     } catch {
       // Ignore malformed localStorage
     }
-  }, [kbbiStorageKey]);
+  }, [kbbiStorageKey, kbbiCustomKey, kbbiDeckKey]);
+
+  const allKbbiPairs = useMemo<KbbiBakuPair[]>(
+    () => [...customKbbiPairs, ...KBBI_BAKU_PAIRS],
+    [customKbbiPairs]
+  );
 
   function updateKbbiEntry(id: string, patch: Partial<{ hafal: boolean; note: string }>) {
     setKbbiState((prev) => {
@@ -273,20 +310,78 @@ export function HabitsClient({
     });
   }
 
+  function toggleFlashcardDeck(pair: KbbiBakuPair) {
+    setDeckIds((prev) => {
+      const exists = prev.includes(pair.id);
+      const next = exists ? prev.filter((x) => x !== pair.id) : [pair.id, ...prev];
+      try {
+        window.localStorage.setItem(kbbiDeckKey, JSON.stringify(next));
+      } catch {
+        // Ignore quota
+      }
+      pushToast(
+        exists
+          ? `"${pair.baku}" dihapus dari Dek Flashcard.`
+          : `"${pair.baku}" disimpan ke Dek Flashcard KBBI!`,
+        exists ? "info" : "success"
+      );
+      return next;
+    });
+  }
+
+  function handleAddCustomKbbi(e: React.FormEvent) {
+    e.preventDefault();
+    const baku = customBaku.trim();
+    const tidakBaku = customTidakBaku.trim();
+    const arti = customArti.trim() || "Kata baku catatan pribadi";
+    if (!baku || !tidakBaku) {
+      pushToast("Isi kata baku dan tidak bakunya terlebih dahulu.", "info");
+      return;
+    }
+    const newPair: KbbiBakuPair = {
+      id: `kbbi-custom-${Date.now()}`,
+      baku,
+      tidakBaku,
+      arti,
+    };
+    const nextCustom = [newPair, ...customKbbiPairs];
+    const nextDeck = [newPair.id, ...deckIds];
+    setCustomKbbiPairs(nextCustom);
+    setDeckIds(nextDeck);
+    setCustomBaku("");
+    setCustomTidakBaku("");
+    setCustomArti("");
+    try {
+      window.localStorage.setItem(kbbiCustomKey, JSON.stringify(nextCustom));
+      window.localStorage.setItem(kbbiDeckKey, JSON.stringify(nextDeck));
+    } catch {
+      // Ignore quota
+    }
+    pushToast(`"${baku} vs ${tidakBaku}" ditambahkan ke Kamus & Flashcard!`, "success");
+  }
+
   const filteredKbbiPairs = useMemo(() => {
     const q = kbbiSearch.trim().toLowerCase();
-    if (!q) return KBBI_BAKU_PAIRS;
-    return KBBI_BAKU_PAIRS.filter(
+    if (!q) return allKbbiPairs;
+    return allKbbiPairs.filter(
       (p) =>
         p.baku.toLowerCase().includes(q) ||
         p.tidakBaku.toLowerCase().includes(q) ||
         p.arti.toLowerCase().includes(q)
     );
-  }, [kbbiSearch]);
+  }, [allKbbiPairs, kbbiSearch]);
+
+  const deckCards = useMemo(() => {
+    const byId = new Map(allKbbiPairs.map((p) => [p.id, p]));
+    return deckIds.map((id) => byId.get(id)).filter((p): p is KbbiBakuPair => Boolean(p));
+  }, [allKbbiPairs, deckIds]);
+
+  const safeCardIdx = deckCards.length > 0 ? cardIdx % deckCards.length : 0;
+  const activeFlashcard = deckCards[safeCardIdx] ?? null;
 
   const kbbiHafalCount = useMemo(
-    () => KBBI_BAKU_PAIRS.filter((p) => kbbiState[p.id]?.hafal).length,
-    [kbbiState]
+    () => allKbbiPairs.filter((p) => kbbiState[p.id]?.hafal).length,
+    [allKbbiPairs, kbbiState]
   );
 
   async function handleFinishEnglishBreakfast() {
@@ -468,7 +563,7 @@ export function HabitsClient({
       {/* Page Hero */}
       <PixelCard
         title="KEBIASAAN BELAJAR HARIAN"
-        subtitle="Bangun ritme konsisten UTBK 2026: Sesi Fokus Capy, Literasi Inggris (LBE), Kamus Saku KBBI, Pemanasan Logika, dan Target Soal."
+        subtitle="Bangun ritme konsisten UTBK 2027: Sesi Fokus Capy, Literasi Inggris (LBE), Kamus Saku KBBI, Pemanasan Logika, dan Target Soal."
         badge={
           <div className="flex flex-wrap items-center gap-2">
             <PixelBadge tone="moss">{habitsDoneToday}/4 TUNTAS HARI INI</PixelBadge>
@@ -767,12 +862,12 @@ export function HabitsClient({
               </div>
             </div>
 
-            <blockquote className="reading-passage rpg-subcard border border-[#5C4033]/40 bg-[#FAF3E6] p-2.5 text-xs leading-relaxed">
+            <blockquote className="rpg-subcard border border-[#5C4033]/40 bg-[#FAF3E6] p-2.5 text-xs leading-relaxed">
               {snippet.passage}
             </blockquote>
 
             {showTranslation && (
-              <div className="reading-passage border border-[#3A7D44]/60 bg-[#e7f6e9] p-2.5 text-xs leading-relaxed text-[#173a1d]">
+              <div className="border border-[#3A7D44]/60 bg-[#e7f6e9] p-2.5 text-xs leading-relaxed text-[#173a1d]">
                 <span className="block font-pixel text-[8px] text-[#23572b] mb-1">
                   TERJEMAHAN INDONESIA:
                 </span>
@@ -806,7 +901,7 @@ export function HabitsClient({
                 })}
               </div>
               {lbeChoice !== null && (
-                <p className="reading-passage border border-[#3A7D44] bg-[#e7f6e9] p-2 text-xs text-[#173a1d]">
+                <p className="border border-[#3A7D44] bg-[#e7f6e9] p-2 text-xs text-[#173a1d]">
                   {snippet.explanation}
                 </p>
               )}
@@ -936,75 +1031,295 @@ export function HabitsClient({
         </div>
       </PixelCard>
 
-      {/* 3. KAMUS SAKU KATA BAKU KBBI (PBM & LBI) — SEPARATE CARD */}
+      {/* 3. KAMUS SAKU KATA BAKU KBBI & FLASHCARD PRIBADI (PBM & LBI) */}
       <PixelCard
-        title="3. KAMUS SAKU KATA BAKU KBBI (PBM & LBI)"
-        subtitle="Panduan EYD V / KBBI untuk soal PBM & LBI. Cari pasangan kata baku, tandai Hafal, dan simpan catatan pribadimu."
+        title="3. KAMUS SAKU KATA BAKU KBBI & FLASHCARD (PBM & LBI)"
+        subtitle={`${allKbbiPairs.length} pasangan EYD V / KBBI frekuensi tinggi. Cari kata, tambah pasangan sendiri, lalu latih di Dek Flashcard KBBI.`}
         badge={
-          <PixelBadge tone="moss">
-            <Languages className="h-3 w-3" />
-            {kbbiHafalCount}/{KBBI_BAKU_PAIRS.length} HAFAL
-          </PixelBadge>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <PixelBadge tone="sky">
+              <Layers className="h-3 w-3" />
+              {deckCards.length} FLASHCARD
+            </PixelBadge>
+            <PixelBadge tone="moss">
+              <Languages className="h-3 w-3" />
+              {kbbiHafalCount}/{allKbbiPairs.length} HAFAL
+            </PixelBadge>
+          </div>
         }
       >
         <div className="space-y-2.5">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[#8c583a]" />
-            <input
-              type="text"
-              value={kbbiSearch}
-              onChange={(e) => setKbbiSearch(e.target.value)}
-              placeholder="Cari kata baku, tidak baku, atau artinya (mis. risiko, sistem, hakikat)..."
-              aria-label="Cari kata baku KBBI"
-              className="pixel-input w-full pl-8 pr-3 py-1.5 text-xs"
-            />
+          {/* Switcher: Kamus Search vs Dek Flashcard */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#5C4033]/35 pb-2.5">
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => setKbbiTab("kamus")}
+                className={`border px-2.5 py-1 text-xs font-bold cursor-pointer ${
+                  kbbiTab === "kamus"
+                    ? "border-[#3B2314] bg-[#2D1B10] text-[#E9A825]"
+                    : "rpg-subcard border-[#5C4033]/40 bg-[#FAF3E6] text-[#2D1B10]"
+                }`}
+              >
+                Kamus ({filteredKbbiPairs.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setKbbiTab("flashcard");
+                  setCardFlipped(false);
+                }}
+                className={`inline-flex items-center gap-1.5 border px-2.5 py-1 text-xs font-bold cursor-pointer ${
+                  kbbiTab === "flashcard"
+                    ? "border-[#3B2314] bg-[#D97724] text-[#FFFDF9]"
+                    : "rpg-subcard border-[#5C4033]/40 bg-[#FAF3E6] text-[#2D1B10]"
+                }`}
+              >
+                <Layers className="h-3.5 w-3.5 shrink-0" />
+                <span>Dek Flashcard KBBI ({deckCards.length})</span>
+              </button>
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-            {filteredKbbiPairs.map((pair) => {
-              const entry = kbbiState[pair.id] ?? { hafal: false, note: "" };
-              return (
-                <div
-                  key={pair.id}
-                  className={`border p-2.5 space-y-1.5 ${
-                    entry.hafal
-                      ? "border-[#3A7D44] bg-[#e7f6e9] text-[#173a1d]"
-                      : "rpg-subcard border-[#5C4033]/40 bg-[#FAF3E6]"
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold">
-                        <span className="text-[#3A7D44]">{pair.baku}</span>{" "}
-                        <span className="text-[10px] font-normal opacity-75">vs</span>{" "}
-                        <span className="line-through text-[#c84b31]">{pair.tidakBaku}</span>
-                      </p>
-                      <p className="text-[11px] opacity-80 leading-snug">{pair.arti}</p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => updateKbbiEntry(pair.id, { hafal: !entry.hafal })}
-                      className={`shrink-0 border px-2 py-0.5 text-[10px] font-bold cursor-pointer ${
-                        entry.hafal
-                          ? "border-[#3A7D44] bg-[#3A7D44] text-[#FFFDF9]"
-                          : "border-[#3B2314]/50 bg-[#FFFDF9] text-[#2D1B10]"
-                      }`}
-                    >
-                      {entry.hafal ? "Hafal" : "Tandai Hafal"}
-                    </button>
+          {kbbiTab === "flashcard" ? (
+            <div className="space-y-3">
+              {activeFlashcard ? (
+                <>
+                  <div className="flex items-center justify-between text-xs text-[var(--ink-muted)]">
+                    <span className="font-bold">
+                      Kartu {safeCardIdx + 1} dari {deckCards.length}
+                    </span>
+                    <span className="font-semibold">
+                      {kbbiState[activeFlashcard.id]?.hafal ? "Status: Sudah Hafal" : "Status: Perlu Latihan"}
+                    </span>
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playSfx("flip");
+                      setCardFlipped((f) => !f);
+                    }}
+                    aria-label="Balik kartu flashcard KBBI"
+                    className={`w-full border-2 p-5 text-center cursor-pointer transition-colors ${
+                      cardFlipped
+                        ? "border-[#3A7D44] bg-[#e7f6e9] text-[#173a1d]"
+                        : "rpg-subcard border-[#3B2314] bg-[#FAF3E6] text-[#2D1B10] hover:border-[#D97724]"
+                    }`}
+                  >
+                    {!cardFlipped ? (
+                      <div className="space-y-2">
+                        <p className="font-pixel text-[9px] text-[#D97724]">
+                          MANAKAH YANG BAKU MENURUT KBBI?
+                        </p>
+                        <p className="text-lg sm:text-xl font-bold break-words">
+                          {safeCardIdx % 2 === 0
+                            ? `${activeFlashcard.baku} atau ${activeFlashcard.tidakBaku}?`
+                            : `${activeFlashcard.tidakBaku} atau ${activeFlashcard.baku}?`}
+                        </p>
+                        <p className="text-[11px] opacity-75">
+                          Ketuk kartu untuk membalik dan melihat jawaban resmi
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        <p className="font-pixel text-[9px] text-[#23572b]">
+                          KATA BAKU RESMI EYD V / KBBI:
+                        </p>
+                        <p className="text-xl sm:text-2xl font-bold text-[#23572b]">
+                          {activeFlashcard.baku}{" "}
+                          <span className="text-sm font-normal line-through text-[#c84b31]">
+                            ({activeFlashcard.tidakBaku})
+                          </span>
+                        </p>
+                        <p className="text-xs leading-relaxed">
+                          {activeFlashcard.arti}
+                        </p>
+                      </div>
+                    )}
+                  </button>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <PixelButton
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => {
+                          setCardIdx((i) => (i - 1 + deckCards.length) % deckCards.length);
+                          setCardFlipped(false);
+                        }}
+                      >
+                        <ChevronLeft className="h-3.5 w-3.5" />
+                        <span>Sebelumnya</span>
+                      </PixelButton>
+                      <PixelButton
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => {
+                          setCardIdx((i) => (i + 1) % deckCards.length);
+                          setCardFlipped(false);
+                        }}
+                      >
+                        <span>Berikutnya</span>
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      </PixelButton>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <PixelButton
+                        type="button"
+                        variant="moss"
+                        size="sm"
+                        onClick={() => {
+                          updateKbbiEntry(activeFlashcard.id, { hafal: true });
+                          pushToast(`"${activeFlashcard.baku}" ditandai Sudah Hafal!`, "success");
+                          setCardFlipped(false);
+                          setCardIdx((i) => (i + 1) % deckCards.length);
+                        }}
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        <span>Sudah Hafal</span>
+                      </PixelButton>
+                      <PixelButton
+                        type="button"
+                        variant="danger"
+                        size="sm"
+                        onClick={() => {
+                          toggleFlashcardDeck(activeFlashcard);
+                          setCardFlipped(false);
+                        }}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Keluarkan</span>
+                      </PixelButton>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div className="rpg-subcard border border-[#5C4033]/40 bg-[#FAF3E6] p-5 text-center space-y-2">
+                  <p className="text-xs font-bold">Dek Flashcard KBBI masih kosong.</p>
+                  <p className="text-[11px] text-[var(--ink-muted)]">
+                    Kembali ke tab Kamus lalu klik &quot;+ Simpan ke Flashcard&quot; pada kata yang sering menjebak.
+                  </p>
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
+              {/* Search + Add Custom KBBI Pair */}
+              <div className="space-y-2">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[#8c583a]" />
                   <input
                     type="text"
-                    value={entry.note}
-                    onChange={(e) => updateKbbiEntry(pair.id, { note: e.target.value })}
-                    placeholder="Catatan pribadi KBBI (mis. jebakan soal PBM)..."
-                    aria-label={`Catatan KBBI untuk ${pair.baku}`}
-                    className="pixel-input w-full px-2 py-1 text-[11px]"
+                    value={kbbiSearch}
+                    onChange={(e) => setKbbiSearch(e.target.value)}
+                    placeholder="Cari kata baku, tidak baku, atau artinya (mis. risiko, antre, kuitansi)..."
+                    aria-label="Cari kata baku KBBI"
+                    className="pixel-input w-full pl-8 pr-3 py-1.5 text-xs"
                   />
                 </div>
-              );
-            })}
-          </div>
+
+                <form
+                  onSubmit={handleAddCustomKbbi}
+                  className="rpg-subcard grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 border border-[#5C4033]/35 bg-[#FAF3E6] p-2"
+                >
+                  <input
+                    type="text"
+                    value={customBaku}
+                    onChange={(e) => setCustomBaku(e.target.value)}
+                    placeholder="Kata baku (mis. apotek)"
+                    aria-label="Tambah kata baku kustom"
+                    className="pixel-input px-2 py-1 text-xs"
+                  />
+                  <input
+                    type="text"
+                    value={customTidakBaku}
+                    onChange={(e) => setCustomTidakBaku(e.target.value)}
+                    placeholder="Tidak baku (mis. apotik)"
+                    aria-label="Tambah kata tidak baku kustom"
+                    className="pixel-input px-2 py-1 text-xs"
+                  />
+                  <div className="flex gap-1.5 sm:col-span-2 lg:col-span-1">
+                    <input
+                      type="text"
+                      value={customArti}
+                      onChange={(e) => setCustomArti(e.target.value)}
+                      placeholder="Tip singkat (opsional)"
+                      aria-label="Arti kata KBBI kustom"
+                      className="pixel-input min-w-0 flex-1 px-2 py-1 text-xs"
+                    />
+                    <PixelButton type="submit" variant="primary" size="sm" className="shrink-0">
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>Tambah</span>
+                    </PixelButton>
+                  </div>
+                </form>
+              </div>
+
+              <div className="max-h-[420px] overflow-y-auto pr-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {filteredKbbiPairs.map((pair) => {
+                  const entry = kbbiState[pair.id] ?? { hafal: false, note: "" };
+                  const inDeck = deckIds.includes(pair.id);
+                  return (
+                    <div
+                      key={pair.id}
+                      className={`border p-2.5 space-y-1.5 ${
+                        entry.hafal
+                          ? "border-[#3A7D44] bg-[#e7f6e9] text-[#173a1d]"
+                          : "rpg-subcard border-[#5C4033]/40 bg-[#FAF3E6]"
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold break-words">
+                            <span className="text-[#3A7D44]">{pair.baku}</span>{" "}
+                            <span className="text-[10px] font-normal opacity-75">vs</span>{" "}
+                            <span className="line-through text-[#c84b31]">{pair.tidakBaku}</span>
+                          </p>
+                          <p className="text-[11px] opacity-80 leading-snug">{pair.arti}</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => updateKbbiEntry(pair.id, { hafal: !entry.hafal })}
+                          className={`shrink-0 border px-2 py-0.5 text-[10px] font-bold cursor-pointer ${
+                            entry.hafal
+                              ? "border-[#3A7D44] bg-[#3A7D44] text-[#FFFDF9]"
+                              : "border-[#3B2314]/50 bg-[#FFFDF9] text-[#2D1B10]"
+                          }`}
+                        >
+                          {entry.hafal ? "Hafal" : "Tandai Hafal"}
+                        </button>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={entry.note}
+                          onChange={(e) => updateKbbiEntry(pair.id, { note: e.target.value })}
+                          placeholder="Catatan pribadi KBBI..."
+                          aria-label={`Catatan KBBI untuk ${pair.baku}`}
+                          className="pixel-input min-w-0 flex-1 px-2 py-1 text-[11px]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => toggleFlashcardDeck(pair)}
+                          className={`whitespace-nowrap shrink-0 border px-2 py-1 text-[10px] font-bold cursor-pointer ${
+                            inDeck
+                              ? "border-[#D97724] bg-[#D97724] text-[#FFFDF9]"
+                              : "border-[#3B2314]/50 bg-[#FFFDF9] text-[#2D1B10] hover:border-[#D97724]"
+                          }`}
+                        >
+                          {inDeck ? "Di Flashcard" : "+ Simpan ke Flashcard"}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
         </div>
       </PixelCard>
 
@@ -1145,7 +1460,7 @@ export function HabitsClient({
       <PixelShareModal
         open={shareOpen}
         onClose={() => setShareOpen(false)}
-        studentName={data.profile.preferred_study_name?.trim() || data.profile.display_name}
+        studentName={resolveProfileUsername(data.profile)}
         capyName={data.capybara.capybara_name}
         streak={data.progression.streak}
         level={data.progression.level}

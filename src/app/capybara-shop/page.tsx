@@ -11,29 +11,15 @@ import {
 
 export const dynamic = "force-dynamic";
 
-const DEFAULT_PLANTS: GardenPlant[] = [
-  {
-    id: "starter-yuzu",
-    name: "Pohon Yuzu Mini",
-    species: "yuzu",
-    waterCount: 0,
-    plantedDate: getTodayIsoLocal(),
-  },
-  {
-    id: "starter-sunflower",
-    name: "Bunga Matahari",
-    species: "sunflower",
-    waterCount: 0,
-    plantedDate: getTodayIsoLocal(),
-  },
-  {
-    id: "starter-bonsai",
-    name: "Bonsai Fokus",
-    species: "bonsai",
-    waterCount: 0,
-    plantedDate: getTodayIsoLocal(),
-  },
-];
+// Built per request: a module-level array would freeze plantedDate at server start.
+const buildDefaultPlants = (): GardenPlant[] => {
+  const today = getTodayIsoLocal();
+  return [
+    { id: "starter-yuzu", name: "Pohon Yuzu Mini", species: "yuzu", waterCount: 0, plantedDate: today },
+    { id: "starter-sunflower", name: "Bunga Matahari", species: "sunflower", waterCount: 0, plantedDate: today },
+    { id: "starter-bonsai", name: "Bonsai Fokus", species: "bonsai", waterCount: 0, plantedDate: today },
+  ];
+};
 
 export default async function CapybaraShopPage() {
   const data = await requireAuthenticatedBurrow();
@@ -56,6 +42,7 @@ export default async function CapybaraShopPage() {
         "user_id, log_date, study_minutes, obat_fokus_done, english_breakfast_done, balon_helium_done, anak_tangga_stage, anak_tangga_done"
       )
       .eq("user_id", data.profile.id)
+      .order("log_date", { ascending: false })
       .limit(90),
   ]);
 
@@ -71,7 +58,7 @@ export default async function CapybaraShopPage() {
   const initialPlants: GardenPlant[] =
     Array.isArray(rawPlants) && rawPlants.length > 0
       ? (rawPlants as GardenPlant[])
-      : DEFAULT_PLANTS;
+      : buildDefaultPlants();
 
   const habitRows = (!habitRes.error && habitRes.data ? habitRes.data : []) as DailyHabitLogRow[];
   const completedHabitsTotal = habitRows.reduce(

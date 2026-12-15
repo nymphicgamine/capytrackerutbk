@@ -1,13 +1,23 @@
 "use client";
 
 import React, { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { ShieldCheck } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import {
-  WALLPAPER_THEMES,
-  useComfortPrefs,
-  useThemeMode,
-} from "@/lib/useUtbkTrackerStore";
+  deriveFallbackUsername,
+  getUsernameCooldownStatus,
+  normalizeUsername,
+  resolveProfileUsername,
+  validateUsername,
+} from "@/lib/username";
+import { WALLPAPER_THEMES } from "@/lib/theme-config";
+import { useComfortPrefs, useThemeMode } from "@/lib/useTheme";
+import { useCapybaraLoadout } from "@/lib/useCapybaraLoadout";
+import { useUtbkTrackerStore } from "@/lib/useUtbkTrackerStore";
+import { PixelCapybaraSprite } from "@/components/PixelCapybaraSprite";
+import { FeedbackModal } from "@/components/FeedbackModal";
 import {
   UTBK_SUBJECTS,
   formatUtbkCountdown,
@@ -29,11 +39,27 @@ export function SettingsForm({ data }: { data: BurrowData }) {
   const { wallpaper, setWallpaper } = useThemeMode();
   const { prefs, updateComfort } = useComfortPrefs();
   const { profile, capybara, email } = data;
-
-  const [displayName, setDisplayName] = useState(profile.display_name);
-  const [preferredStudyName, setPreferredStudyName] = useState(
-    profile.preferred_study_name ?? ""
+  const { loadout: capyLoadout } = useCapybaraLoadout(profile.id, {
+    fur: capybara.equipped_fur ?? undefined,
+    head: capybara.equipped_accessory ?? "yuzu",
+    outfit: capybara.equipped_outfit ?? null,
+    unlocked: capybara.unlocked_items ?? undefined,
+  });
+  // Countdown in AppShell reads the tracker's targetDate (not profile), so saving a new
+  // target here must update the tracker too or the header keeps showing the old date.
+  const { setTargetDate: setTrackerTargetDate } = useUtbkTrackerStore(
+    profile.id,
+    profile.target_date
   );
+
+  const initialUsername = profile.username
+    ? normalizeUsername(profile.username)
+    : deriveFallbackUsername(resolveProfileUsername(profile), profile.id);
+  const [username, setUsername] = useState(initialUsername);
+  const [usernameUpdatedAt, setUsernameUpdatedAt] = useState<string | null>(
+    profile.username_updated_at ?? null
+  );
+  const usernameCooldown = getUsernameCooldownStatus(usernameUpdatedAt);
   const [capybaraName, setCapybaraName] = useState(capybara.capybara_name);
   const [targetDate, setTargetDate] = useState(profile.target_date ?? "");
   const [dailyTarget, setDailyTarget] = useState<number>(
@@ -50,6 +76,11 @@ export function SettingsForm({ data }: { data: BurrowData }) {
   const [saving, setSaving] = useState(false);
   const [logoutModalOpen, setLogoutModalOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [exportingData, setExportingData] = useState(false);
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState("");
+  const [deletingData, setDeletingData] = useState(false);
 
   function toggleSubject(subj: string) {
     setSelectedSubjects((prev) =>
@@ -61,10 +92,15 @@ export function SettingsForm({ data }: { data: BurrowData }) {
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
-    const cleanName = displayName.trim();
-    if (!cleanName) {
-      pushToast("Display Name cannot be empty.", "error");
-      return;
+    const normalizedInput = normalizeUsername(username);
+    const usernameChanged = normalizedInput !== initialUsername || !profile.username;
+
+    if (usernameChanged && !usernameCooldown.locked) {
+      const check = validateUsername(normalizedInput);
+      if (!check.ok) {
+        pushToast(check.error, "error");
+        return;
+      }
     }
 
     const clampedMins = Math.min(720, Math.max(5, Number(dailyTarget) || 60));
@@ -72,14 +108,33 @@ export function SettingsForm({ data }: { data: BurrowData }) {
 
     setSaving(true);
     try {
+      if (usernameChanged && !usernameCooldown.locked) {
+        const res = await fetch("/api/account/username", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username: normalizedInput }),
+        });
+        const json = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          error?: string;
+          username?: string;
+          usernameUpdatedAt?: string | null;
+        } | null;
+
+        if (!res.ok || !json?.ok) {
+          pushToast(json?.error ?? "Gagal memperbarui username.", "error");
+          return;
+        }
+        if (json.username) setUsername(json.username);
+        if (json.usernameUpdatedAt) setUsernameUpdatedAt(json.usernameUpdatedAt);
+      }
+
       const supabase = createSupabaseBrowserClient();
 
       const [profileUpdate, capyUpdate] = await Promise.all([
         supabase
           .from("profiles")
           .update({
-            display_name: cleanName,
-            preferred_study_name: preferredStudyName.trim() || null,
             target_date: targetDate || null,
             daily_study_target_mins: clampedMins,
             preferred_subjects: selectedSubjects,
@@ -107,7 +162,8 @@ export function SettingsForm({ data }: { data: BurrowData }) {
         return;
       }
 
-      pushToast("Profile & study preferences saved!", "success");
+      if (targetDate) setTrackerTargetDate(targetDate);
+      pushToast("Profil, username & preferensi belajar tersimpan!", "success");
       router.refresh();
     } catch (err) {
       const msg =
@@ -115,6 +171,73 @@ export function SettingsForm({ data }: { data: BurrowData }) {
       pushToast(msg, "error");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleExportMyData() {
+    setExportingData(true);
+    try {
+      const res = await fetch("/api/account/data");
+      const json = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        data?: unknown;
+        error?: string;
+      } | null;
+      if (!res.ok || !json?.ok) {
+        pushToast(json?.error ?? "Gagal mengekspor data akun.", "error");
+        return;
+      }
+      const blob = new Blob([JSON.stringify(json.data, null, 2)], {
+        type: "application/json",
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `capytracker-data-saya-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      pushToast("Seluruh data belajarmu berhasil diunduh (JSON).", "success");
+    } finally {
+      setExportingData(false);
+    }
+  }
+
+  async function handleDeleteMyData() {
+    if (deleteConfirmText.trim() !== "HAPUS DATA SAYA") {
+      pushToast('Ketik persis "HAPUS DATA SAYA" untuk melanjutkan.', "info");
+      return;
+    }
+    setDeletingData(true);
+    try {
+      const res = await fetch("/api/account/data", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirmation: deleteConfirmText.trim() }),
+      });
+      const json = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        message?: string;
+        error?: string;
+      } | null;
+      if (!res.ok || !json?.ok) {
+        pushToast(json?.error ?? "Gagal menghapus data belajar.", "error");
+        return;
+      }
+      try {
+        window.localStorage.clear();
+      } catch {
+        // Ignore storage errors
+      }
+      setDeleteModalOpen(false);
+      pushToast(json.message ?? "Data belajarmu sudah dihapus.", "success");
+      const supabase = createSupabaseBrowserClient();
+      await supabase.auth.signOut();
+      router.push("/login");
+      router.refresh();
+    } finally {
+      setDeletingData(false);
     }
   }
 
@@ -142,10 +265,31 @@ export function SettingsForm({ data }: { data: BurrowData }) {
   return (
     <div className="space-y-4">
       <PixelCard
-        title="TEMA WALLPAPER"
-        subtitle="Pilih suasana latar pixel-art favoritmu (tersimpan otomatis di perangkat ini)."
+        title="TEMA WALLPAPER & PREVIEW CAPYBARA"
+        subtitle="Pilih suasana latar pixel-art berlapis dan cek penampilan Capybara yang tersinkron di seluruh aplikasi."
         badge={<PixelBadge tone="amber">5 TEMA</PixelBadge>}
       >
+        <div className="mb-3 flex flex-wrap items-center gap-3 border border-[#5C4033]/35 bg-[#FAF3E6] rpg-subcard p-2.5">
+          <div className="border-2 border-[#3B2314] bg-[#FFFDF9] p-1.5">
+            <PixelCapybaraSprite
+              className="h-14 w-14"
+              mood={capybara.mood}
+              fur={capyLoadout.fur}
+              accessory={capyLoadout.head}
+              outfit={capyLoadout.outfit}
+              prop={capyLoadout.prop}
+              face={capyLoadout.face}
+            />
+          </div>
+          <div className="min-w-0 flex-1 text-xs">
+            <p className="font-pixel text-[10px]">{capybaraName || capybara.capybara_name}</p>
+            <p className="mt-1 text-[11px] text-[var(--ink-muted)]">
+              Topi: <strong>{capyLoadout.head && capyLoadout.head !== "none" ? capyLoadout.head : "-"}</strong> • Baju:{" "}
+              <strong>{capyLoadout.outfit ?? "-"}</strong> • Properti: <strong>{capyLoadout.prop ?? "-"}</strong> • Wajah:{" "}
+              <strong>{capyLoadout.face ?? "-"}</strong>
+            </p>
+          </div>
+        </div>
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
           {WALLPAPER_THEMES.map((wp) => {
             const active = wallpaper === wp.id;
@@ -167,12 +311,7 @@ export function SettingsForm({ data }: { data: BurrowData }) {
                 <div
                   className="h-9 w-full border-2 border-[#3B2314]"
                   style={{
-                    backgroundColor: wp.swatch,
-                    backgroundImage:
-                      wp.id === "krem"
-                        ? `radial-gradient(${wp.dotSwatch} 1.5px, transparent 1.5px)`
-                        : `linear-gradient(to right, ${wp.dotSwatch} 1px, transparent 1px), linear-gradient(to bottom, ${wp.dotSwatch} 1px, transparent 1px)`,
-                    backgroundSize: "10px 10px",
+                    background: `linear-gradient(180deg, ${wp.swatch} 55%, ${wp.dotSwatch} 55%)`,
                   }}
                 />
                 <div className="min-w-0 w-full">
@@ -187,11 +326,6 @@ export function SettingsForm({ data }: { data: BurrowData }) {
         <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-2 border-t border-[#5C4033]/35 pt-3">
           {[
             {
-              key: "readingComfort" as const,
-              title: "Spasi Baca Lega",
-              desc: "Perlebar spasi baris teks bacaan panjang.",
-            },
-            {
               key: "focusMode" as const,
               title: "Mode Fokus Tenang",
               desc: "Sembunyikan XP, koin & kartu non-inti.",
@@ -199,7 +333,12 @@ export function SettingsForm({ data }: { data: BurrowData }) {
             {
               key: "reducedMotion" as const,
               title: "Kurangi Animasi",
-              desc: "Matikan efek goyang & konfeti layar.",
+              desc: "Matikan animasi latar & pegas UI.",
+            },
+            {
+              key: "sfxEnabled" as const,
+              title: "Efek Suara (SFX)",
+              desc: "Bunyi klik kayu & chime RPG tipis-tipis.",
             },
           ].map((item) => {
             const on = prefs[item.key];
@@ -230,44 +369,36 @@ export function SettingsForm({ data }: { data: BurrowData }) {
       <PixelCard
         title="PROFILE & STUDY PREFERENCES"
         subtitle="Changes are isolated to your account via Supabase Row Level Security."
-        badge={<PixelBadge tone="moss">WORKING — PHASE 1</PixelBadge>}
+        badge={<PixelBadge tone="moss">AKUN</PixelBadge>}
       >
         <form onSubmit={handleSave} className="space-y-5">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <label
-                htmlFor="set-display-name"
-                className="mb-1 block text-xs font-bold uppercase tracking-wide text-[#5c3a21]"
-              >
-                Display Name
-              </label>
+              <div className="mb-1 flex flex-wrap items-center justify-between gap-1.5">
+                <label
+                  htmlFor="set-username"
+                  className="block text-xs font-bold uppercase tracking-wide text-[#5c3a21]"
+                >
+                  Username Unik (@username)
+                </label>
+                <PixelBadge tone={usernameCooldown.locked ? "amber" : "moss"}>
+                  {usernameCooldown.locked ? "COOLDOWN 7 HARI" : "SIAP DIUBAH"}
+                </PixelBadge>
+              </div>
               <input
-                id="set-display-name"
+                id="set-username"
                 type="text"
                 required
-                maxLength={50}
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                className="pixel-input w-full px-3 py-2 text-sm"
+                maxLength={24}
+                disabled={usernameCooldown.locked}
+                value={username}
+                onChange={(e) => setUsername(normalizeUsername(e.target.value))}
+                placeholder="capy_pejuang27"
+                className="pixel-input w-full px-3 py-2 text-sm font-mono disabled:opacity-65 disabled:cursor-not-allowed"
               />
-            </div>
-
-            <div>
-              <label
-                htmlFor="set-study-name"
-                className="mb-1 block text-xs font-bold uppercase tracking-wide text-[#5c3a21]"
-              >
-                Preferred Study Name
-              </label>
-              <input
-                id="set-study-name"
-                type="text"
-                maxLength={40}
-                value={preferredStudyName}
-                onChange={(e) => setPreferredStudyName(e.target.value)}
-                placeholder="Optional nickname"
-                className="pixel-input w-full px-3 py-2 text-sm"
-              />
+              <p className="mt-1 text-[11px] text-[#6e4e37]">
+                3–24 karakter (`a-z`, `0-9`, `_`). {usernameCooldown.statusText}
+              </p>
             </div>
 
             <div>
@@ -275,7 +406,7 @@ export function SettingsForm({ data }: { data: BurrowData }) {
                 htmlFor="set-capy-name"
                 className="mb-1 block text-xs font-bold uppercase tracking-wide text-[#5c3a21]"
               >
-                Capybara Companion Name
+                Nama Teman Capybara
               </label>
               <input
                 id="set-capy-name"
@@ -286,6 +417,9 @@ export function SettingsForm({ data }: { data: BurrowData }) {
                 placeholder="Mochi"
                 className="pixel-input w-full px-3 py-2 text-sm"
               />
+              <p className="mt-1 text-[11px] text-[#6e4e37]">
+                Nama panggilan Capybara di The Burrow &amp; kartu progres (bebas diubah kapan saja).
+              </p>
             </div>
           </div>
 
@@ -386,23 +520,137 @@ export function SettingsForm({ data }: { data: BurrowData }) {
       </PixelCard>
 
       <PixelCard
+        title="PRIVASI, EKSPOR DATA & KRITIK SARAN"
+        subtitle="Kontrol penuh atas data akunmu yang terisolasi oleh Supabase Row Level Security (RLS)."
+        badge={<PixelBadge tone="sky">PRIVASI</PixelBadge>}
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <PixelButton
+            type="button"
+            variant="secondary"
+            size="sm"
+            loading={exportingData}
+            onClick={() => void handleExportMyData()}
+          >
+            UNDUH SEMUA DATA (JSON)
+          </PixelButton>
+          <PixelButton
+            type="button"
+            variant="primary"
+            size="sm"
+            onClick={() => setFeedbackOpen(true)}
+          >
+            KIRIM KRITIK &amp; SARAN
+          </PixelButton>
+          <PixelButton
+            type="button"
+            variant="danger"
+            size="sm"
+            onClick={() => {
+              setDeleteConfirmText("");
+              setDeleteModalOpen(true);
+            }}
+          >
+            HAPUS DATA BELAJAR SAYA
+          </PixelButton>
+        </div>
+      </PixelCard>
+
+      <PixelCard
+        title="CATATAN RILIS & FITUR (DEV PHASE 3/5)"
+        subtitle="Ringkasan pembaruan terbaru dan fitur aktif pada tahap pengembangan saat ini."
+        badge={<PixelBadge tone="amber">PHASE 3/5</PixelBadge>}
+      >
+        <div className="space-y-2 text-xs leading-relaxed">
+          <ul className="list-disc pl-4 space-y-1 text-[#2D1B10]">
+            <li>
+              <strong>Acuan UTBK-SNBT 2027 (160 Soal • 195 Menit)</strong>: Peta Belajar kini memuat struktur 7 subtes (termasuk <em>Literasi Ilmu Pengetahuan</em> 30 soal), jadwal resmi SNPMB 2027, dan aturan biaya/kuota.
+            </li>
+            <li>
+              <strong>Fitur Aktif Saat Ini</strong>: The Burrow (kabin &amp; teman online), Peta Belajar &amp; Ekspor PNG/JSON, Bank Materi (153 submateri + Pecah 5 Menit AI), Bank Soal &amp; CBT, Jadwal Belajar (parser santai instan), Analitik 7 Subtes &amp; Tryout, Kebiasaan Belajar (Timer, LBE, 42+ KBBI), Tutor AI Feynman, serta Toko Capybara 5-slot.
+            </li>
+            <li>
+              <strong>Akun &amp; Kenyamanan</strong>: Username unik (batas ubah 1x/7 hari), 5 tema backdrop pixel tanpa grid, efek suara (SFX) toggleable, serta tombol <strong>Lapor Kendala / Kritik &amp; Saran</strong>.
+            </li>
+          </ul>
+        </div>
+      </PixelCard>
+
+      <PixelCard
         title="ACCOUNT & SESSION"
         subtitle="Manage your authenticated Supabase session."
       >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="text-xs sm:text-sm">
             <p className="font-semibold text-[#6e4e37]">Signed in as</p>
-            <p className="font-bold text-[#2a1810]">{email || profile.id}</p>
+            <p className="font-bold text-[#2a1810]">
+              @{resolveProfileUsername(profile)} • {email || profile.id}
+            </p>
           </div>
-          <PixelButton
-            type="button"
-            variant="danger"
-            onClick={() => setLogoutModalOpen(true)}
-          >
-            LOG OUT
-          </PixelButton>
+          <div className="flex flex-wrap items-center gap-2">
+            {data.isAdmin && (
+              <Link href="/admin">
+                <PixelButton type="button" variant="moss" size="sm">
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                  <span>BUKA PANEL /ADMIN</span>
+                </PixelButton>
+              </Link>
+            )}
+            <PixelButton
+              type="button"
+              variant="danger"
+              onClick={() => setLogoutModalOpen(true)}
+            >
+              LOG OUT
+            </PixelButton>
+          </div>
         </div>
       </PixelCard>
+
+      <FeedbackModal open={feedbackOpen} onClose={() => setFeedbackOpen(false)} />
+
+      <PixelModal
+        open={deleteModalOpen}
+        onClose={() => setDeleteModalOpen(false)}
+        title="KONFIRMASI HAPUS DATA BELAJAR"
+        footer={
+          <>
+            <PixelButton
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={deletingData}
+              onClick={() => setDeleteModalOpen(false)}
+            >
+              BATAL
+            </PixelButton>
+            <PixelButton
+              type="button"
+              variant="danger"
+              size="sm"
+              loading={deletingData}
+              disabled={deleteConfirmText.trim() !== "HAPUS DATA SAYA"}
+              onClick={() => void handleDeleteMyData()}
+            >
+              HAPUS PERMANEN
+            </PixelButton>
+          </>
+        }
+      >
+        <div className="space-y-3 text-xs">
+          <p className="leading-relaxed">
+            Tindakan ini menghapus riwayat tryout, kebiasaan harian, jadwal belajar, kosakata, sesi Feynman, dan mereset progres akunmu ke Lv.1. Ketik{" "}
+            <strong className="font-mono">HAPUS DATA SAYA</strong> untuk mengonfirmasi:
+          </p>
+          <input
+            type="text"
+            value={deleteConfirmText}
+            onChange={(e) => setDeleteConfirmText(e.target.value)}
+            placeholder="HAPUS DATA SAYA"
+            className="pixel-input w-full px-2.5 py-1.5 text-xs font-mono"
+          />
+        </div>
+      </PixelModal>
 
       <PixelModal
         open={logoutModalOpen}
@@ -432,7 +680,7 @@ export function SettingsForm({ data }: { data: BurrowData }) {
         }
       >
         <p className="leading-relaxed">
-          Sign out of <strong>{email || profile.display_name}</strong>? Your
+          Sign out of <strong>{email || resolveProfileUsername(profile)}</strong>? Your
           Burrow progress stays safely stored in Supabase.
         </p>
       </PixelModal>

@@ -2,6 +2,7 @@ import { requireAuthenticatedBurrow } from "@/lib/require-burrow";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { AppShell } from "@/components/AppShell";
 import { BankMateriClient } from "@/components/BankMateriClient";
+import { resolveProfileUsername } from "@/lib/username";
 import type { SharedMaterialRow } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -26,8 +27,7 @@ export default async function MaterialsPage({
   const sharedRows: SharedMaterialRow[] =
     !sharedError && sharedData ? (sharedData as SharedMaterialRow[]) : [];
 
-  const senderDisplayName =
-    data.profile.preferred_study_name?.trim() || data.profile.display_name;
+  const senderDisplayName = resolveProfileUsername(data.profile);
 
   return (
     <AppShell data={data}>

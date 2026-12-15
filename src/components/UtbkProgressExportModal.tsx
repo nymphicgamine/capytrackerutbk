@@ -1,9 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
-import { ChevronDown, ChevronRight, Download, FileJson, Moon, RotateCcw, Sparkles, Sun, Upload } from "lucide-react";
-import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { ChevronDown, ChevronRight, Download, FileJson, Moon, RotateCcw, Sun, Upload } from "lucide-react";
 import { UTBK_SECTIONS, type ClusterCode, type PriorityLevel, type SectionCode } from "@/data/utbk2026Data";
 import { PixelButton, PixelModal, useToast } from "./ui/PixelUI";
 
@@ -65,7 +63,6 @@ interface ProgressStat {
 export interface UtbkProgressExportModalProps {
   open: boolean;
   onClose: () => void;
-  userId?: string;
   weightedMode: boolean;
   countdownLabel: string;
   totalStats: ProgressStat;
@@ -75,13 +72,11 @@ export interface UtbkProgressExportModalProps {
   onExportJson: () => string;
   onImportJson: (raw: string) => { ok: boolean; error?: string };
   onResetProgress: () => void;
-  onSeedDemo?: () => void;
 }
 
 export function UtbkProgressExportModal({
   open,
   onClose,
-  userId = "guest",
   weightedMode,
   countdownLabel,
   totalStats,
@@ -91,9 +86,7 @@ export function UtbkProgressExportModal({
   onExportJson,
   onImportJson,
   onResetProgress,
-  onSeedDemo,
 }: UtbkProgressExportModalProps) {
-  const router = useRouter();
   const { pushToast } = useToast();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -101,7 +94,6 @@ export function UtbkProgressExportModal({
   const [cardTheme, setCardTheme] = useState<CardThemeId>("burrow");
   const [aspect, setAspect] = useState<AspectId>("4:5");
   const [jsonOpen, setJsonOpen] = useState(false);
-  const [seedingDemo, setSeedingDemo] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
 
   useEffect(() => {
@@ -116,6 +108,7 @@ export function UtbkProgressExportModal({
 
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
+    ctx.imageSmoothingEnabled = false;
 
     const themePalette = CARD_THEMES[cardTheme];
     const bg = darkCard ? "#1B1512" : "#FBF6EC";
@@ -157,7 +150,7 @@ export function UtbkProgressExportModal({
     ctx.fillStyle = "#FAF3E6";
     ctx.font = "bold 15px sans-serif";
     ctx.fillText(
-      `UTBK-SNBT 2026 (${weightedMode ? "Mode Berbobot" : "Mode Standar"}) • ${countdownLabel}`,
+      `UTBK-SNBT 2027 (${weightedMode ? "Mode Berbobot" : "Mode Standar"}) • ${countdownLabel}`,
       pad + 28,
       pad + 78
     );
@@ -276,7 +269,7 @@ export function UtbkProgressExportModal({
     const ext = format === "jpeg" ? "jpg" : "png";
     const mime = format === "jpeg" ? "image/jpeg" : "image/png";
     const link = document.createElement("a");
-    link.download = `capytracker-progres-utbk2026-${new Date().toISOString().slice(0, 10)}.${ext}`;
+    link.download = `capytracker-progres-utbk2027-${new Date().toISOString().slice(0, 10)}.${ext}`;
     link.href = canvas.toDataURL(mime, 0.92);
     link.click();
     pushToast(`Kartu progres berhasil diunduh (${ext.toUpperCase()})!`, "success");
@@ -288,7 +281,7 @@ export function UtbkProgressExportModal({
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `capytracker-utbk2026-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `capytracker-utbk2027-${new Date().toISOString().slice(0, 10)}.json`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -311,58 +304,6 @@ export function UtbkProgressExportModal({
       if (fileInputRef.current) fileInputRef.current.value = "";
     };
     reader.readAsText(file);
-  }
-
-  async function handleSeedDemo() {
-    setSeedingDemo(true);
-    try {
-      onSeedDemo?.();
-      try {
-        window.localStorage.setItem(
-          `capytracker_kbbi_v1:${userId || "guest"}`,
-          JSON.stringify({
-            "kbbi-analisis": { hafal: true, note: "Akhiran -sis bukan -sa" },
-            "kbbi-risiko": { hafal: true, note: "Pakai i bukan e" },
-            "kbbi-sekadar": { hafal: true, note: "Bukan sekedar" },
-          })
-        );
-      } catch {
-        // Ignore localStorage quota
-      }
-
-      if (userId && userId !== "guest") {
-        try {
-          const supabase = createSupabaseBrowserClient();
-          const todayIso = new Date().toISOString().slice(0, 10);
-          await supabase
-            .from("user_vocabulary")
-            .insert([
-              { user_id: userId, word: "mitigate", meaning: "mengurangi / meredakan dampak", mastered: true },
-              { user_id: userId, word: "diminishing returns", meaning: "hasil yang makin menurun", mastered: false },
-            ]);
-          const { data: prog } = await supabase
-            .from("user_progression")
-            .select("streak")
-            .eq("user_id", userId)
-            .maybeSingle<{ streak: number }>();
-          if (!prog || prog.streak < 7) {
-            await supabase
-              .from("user_progression")
-              .update({ streak: 7, last_study_date: todayIso })
-              .eq("user_id", userId);
-          }
-          router.refresh();
-        } catch {
-          // Graceful fallback
-        }
-      }
-      pushToast(
-        "Data Contoh Demo terisi! 12 P1, 3 Tryout, Kosakata LBE, Catatan KBBI & Streak 7 Hari!",
-        "success"
-      );
-    } finally {
-      setSeedingDemo(false);
-    }
   }
 
   function handleConfirmReset() {
@@ -478,18 +419,6 @@ export function UtbkProgressExportModal({
               <Download className="h-3.5 w-3.5" />
               <span>Unduh JPG</span>
             </PixelButton>
-            {onSeedDemo && (
-              <PixelButton
-                type="button"
-                variant="primary"
-                size="sm"
-                loading={seedingDemo}
-                onClick={() => void handleSeedDemo()}
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                <span>Isi Data Contoh (Demo)</span>
-              </PixelButton>
-            )}
           </div>
         </div>
 
