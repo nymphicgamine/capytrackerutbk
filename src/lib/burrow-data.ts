@@ -68,6 +68,7 @@ export async function ensureAndLoadBurrowData(
     usernameRes,
     friendsRes,
     unreadSharedRes,
+    adminRpcRes,
   ] = await Promise.all([
     supabase
       .from("profiles")
@@ -100,6 +101,7 @@ export async function ensureAndLoadBurrowData(
       .select("id", { count: "exact", head: true })
       .eq("recipient_id", user.id)
       .eq("is_read", false),
+    supabase.rpc("is_capy_admin"),
   ]);
 
   if (profileRes.error) {
@@ -228,9 +230,11 @@ export async function ensureAndLoadBurrowData(
     ? (usernameRes.data?.username_updated_at ?? null)
     : null;
 
+  const isDbAdmin = !adminRpcRes.error && adminRpcRes.data === true;
+
   return {
     email: user.email ?? "",
-    isAdmin: isAdminEmail(user.email),
+    isAdmin: isAdminEmail(user.email) || isDbAdmin,
     profile: {
       ...baseProfile,
       username,

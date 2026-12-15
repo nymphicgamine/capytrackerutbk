@@ -342,13 +342,94 @@ $$;
 do $$
 begin
   if to_regclass('public.cabin_messages') is not null then
+    alter table public.cabin_messages
+      add column if not exists reactions jsonb not null default '{}'::jsonb;
+
+    grant delete on table public.cabin_messages to authenticated;
+
+    drop policy if exists "cabin_messages_delete_own_or_admin" on public.cabin_messages;
+    create policy "cabin_messages_delete_own_or_admin"
+      on public.cabin_messages for delete to authenticated
+      using (sender_id = (select auth.uid()) or public.is_capy_admin());
+
     drop trigger if exists trg_purge_old_cabin_messages on public.cabin_messages;
     create trigger trg_purge_old_cabin_messages
       after insert on public.cabin_messages
       for each statement execute function public.purge_old_cabin_messages();
   end if;
+
+  if to_regclass('public.private_messages') is not null then
+    grant delete on table public.private_messages to authenticated;
+
+    drop policy if exists "private_messages_delete_own" on public.private_messages;
+    create policy "private_messages_delete_own"
+      on public.private_messages for delete to authenticated
+      using (sender_id = (select auth.uid()));
+  end if;
 end;
 $$;
+
+-- Safe RPC for WhatsApp-style reactions on Cabin Chat messages (only toggles caller's own uid)
+create or replace function public.toggle_cabin_reaction(
+  p_message_id uuid,
+  p_reaction text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  caller_id text := (select auth.uid())::text;
+  cur_reactions jsonb;
+  arr jsonb;
+  next_arr jsonb;
+  next_reactions jsonb;
+begin
+  if caller_id is null then
+    raise exception 'Authentication required';
+  end if;
+  if p_reaction not in ('gas', 'api', 'suka', 'keren', 'wkwk') then
+    raise exception 'Invalid reaction';
+  end if;
+
+  select coalesce(reactions, '{}'::jsonb)
+    into cur_reactions
+  from public.cabin_messages
+  where id = p_message_id
+  for update;
+
+  if not found then
+    return '{}'::jsonb;
+  end if;
+
+  arr := coalesce(cur_reactions -> p_reaction, '[]'::jsonb);
+
+  if exists (select 1 from jsonb_array_elements_text(arr) v where v = caller_id) then
+    select coalesce(jsonb_agg(v), '[]'::jsonb)
+      into next_arr
+    from jsonb_array_elements_text(arr) v
+    where v <> caller_id;
+  else
+    next_arr := arr || to_jsonb(caller_id);
+  end if;
+
+  if jsonb_array_length(next_arr) = 0 then
+    next_reactions := cur_reactions - p_reaction;
+  else
+    next_reactions := jsonb_set(cur_reactions, array[p_reaction], next_arr, true);
+  end if;
+
+  update public.cabin_messages
+  set reactions = next_reactions
+  where id = p_message_id;
+
+  return next_reactions;
+end;
+$$;
+
+revoke all on function public.toggle_cabin_reaction(uuid, text) from public, anon;
+grant execute on function public.toggle_cabin_reaction(uuid, text) to authenticated;
 
 -- Refresh PostgREST schema cache
 notify pgrst, 'reload schema';

@@ -171,6 +171,7 @@ export interface ChatMessageRow {
   sender_name: string;
   text: string;
   attachment: ChatMaterialAttachment | null;
+  reactions?: Record<string, string[]> | null;
   is_read?: boolean;
   created_at: string;
 }

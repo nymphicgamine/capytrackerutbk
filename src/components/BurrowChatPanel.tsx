@@ -2,9 +2,20 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import {
+  Flame,
+  Heart,
+  Laugh,
+  SmilePlus,
+  Sparkles,
+  Star,
+  ThumbsUp,
+  Trash2,
+} from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { ALL_SUBMATERI } from "@/lib/curriculum-153";
 import { awardUserRewards } from "@/lib/progression";
+import { playSfx } from "@/lib/sfx";
 import { useToast } from "./ui/PixelUI";
 import { PixelIcon } from "./ui/PixelIcons";
 import type {
@@ -19,6 +30,7 @@ import type {
 interface BurrowChatPanelProps {
   userId: string;
   senderName: string;
+  isAdmin?: boolean;
   progression: UserProgression;
   isInvisible: boolean;
   friends: AcceptedFriend[];
@@ -32,7 +44,28 @@ interface BurrowChatPanelProps {
   onSendDmBroadcast: (msg: ChatMessageRow) => void;
   onCabinMessageAdded: (msg: ChatMessageRow) => void;
   onPrivateMessageAdded: (msg: ChatMessageRow) => void;
+  onCabinMessageDeleted: (messageId: string) => void;
+  onPrivateMessageDeleted: (messageId: string) => void;
+  onCabinReactionUpdated: (
+    messageId: string,
+    reactions: Record<string, string[]>
+  ) => void;
 }
+
+type ReactionCode = "gas" | "api" | "suka" | "keren" | "wkwk";
+
+const REACTION_ITEMS: Array<{
+  code: ReactionCode;
+  label: string;
+  icon: typeof ThumbsUp;
+  activeClass: string;
+}> = [
+  { code: "gas", label: "Gas", icon: ThumbsUp, activeClass: "bg-[#e7f6e9] border-[#3A7D44] text-[#173a1d]" },
+  { code: "api", label: "Api", icon: Flame, activeClass: "bg-[#fde8e3] border-[#c84b31] text-[#7a1f12]" },
+  { code: "suka", label: "Suka", icon: Heart, activeClass: "bg-[#fce7f3] border-[#be185d] text-[#831843]" },
+  { code: "keren", label: "Keren", icon: Sparkles, activeClass: "bg-[#fef3c7] border-[#d97724] text-[#5c3a21]" },
+  { code: "wkwk", label: "Wkwk", icon: Laugh, activeClass: "bg-[#e0f2fe] border-[#0369a1] text-[#0c4a6e]" },
+];
 
 const CABIN_RETENTION_MS = 48 * 60 * 60 * 1000;
 
@@ -58,6 +91,7 @@ function formatChatDayLabel(iso: string): string {
 export function BurrowChatPanel({
   userId,
   senderName,
+  isAdmin = false,
   progression,
   isInvisible,
   friends,
@@ -71,9 +105,12 @@ export function BurrowChatPanel({
   onSendDmBroadcast,
   onCabinMessageAdded,
   onPrivateMessageAdded,
+  onCabinMessageDeleted,
+  onPrivateMessageDeleted,
+  onCabinReactionUpdated,
 }: BurrowChatPanelProps) {
   const { pushToast } = useToast();
-  const [activeTab, setActiveTab] = useState<"cabin" | "dm">("cabin");
+  const [activeTab, setActiveTab] = useState<"cabin" | "dm" | "favorites">("cabin");
   const [selectedFriendId, setSelectedFriendId] = useState<string>(
     friends[0]?.friend_id ?? ""
   );
@@ -88,6 +125,120 @@ export function BurrowChatPanel({
     useState<ChatMaterialAttachment | null>(null);
   const [savedCardIds, setSavedCardIds] = useState<Record<string, boolean>>({});
   const [savingCardId, setSavingCardId] = useState<string | null>(null);
+  const [reactPickerMsgId, setReactPickerMsgId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  // Private per-user starred messages stored locally (survives 48h cabin reset)
+  const [favoriteMessages, setFavoriteMessages] = useState<Record<string, ChatMessageRow>>({});
+
+  const favStorageKey = `capytracker_fav_msgs_v1:${userId || "guest"}`;
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(favStorageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, ChatMessageRow>;
+        if (parsed && typeof parsed === "object") {
+          setFavoriteMessages(parsed);
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, [favStorageKey]);
+
+  function toggleFavoriteMessage(msg: ChatMessageRow) {
+    playSfx("click");
+    setFavoriteMessages((prev) => {
+      const next = { ...prev };
+      if (next[msg.id]) {
+        delete next[msg.id];
+        pushToast("Dihapus dari pesan favorit pribadimu.", "info");
+      } else {
+        next[msg.id] = msg;
+        pushToast("Disimpan ke pesan favorit pribadimu!", "success");
+      }
+      try {
+        window.localStorage.setItem(favStorageKey, JSON.stringify(next));
+      } catch {
+        // Ignore storage quota
+      }
+      return next;
+    });
+  }
+
+  async function handleToggleReaction(msg: ChatMessageRow, code: ReactionCode) {
+    playSfx("click");
+    setReactPickerMsgId(null);
+
+    const current = msg.reactions ?? {};
+    const prevUsers = Array.isArray(current[code]) ? current[code] : [];
+    const hasReacted = prevUsers.includes(userId);
+    const nextUsers = hasReacted
+      ? prevUsers.filter((id) => id !== userId)
+      : [...prevUsers, userId];
+
+    const optimisticReactions: Record<string, string[]> = { ...current };
+    if (nextUsers.length === 0) {
+      delete optimisticReactions[code];
+    } else {
+      optimisticReactions[code] = nextUsers;
+    }
+
+    onCabinReactionUpdated(msg.id, optimisticReactions);
+
+    if (!schemaReady || msg.id.startsWith("local-") || msg.id.startsWith("bc-")) {
+      return;
+    }
+
+    try {
+      const supabase = createSupabaseBrowserClient();
+      const { data, error } = await supabase.rpc("toggle_cabin_reaction", {
+        p_message_id: msg.id,
+        p_reaction: code,
+      });
+      if (!error && data && typeof data === "object") {
+        onCabinReactionUpdated(msg.id, data as Record<string, string[]>);
+      }
+    } catch {
+      // Graceful fallback if SQL RPC has not been applied yet
+    }
+  }
+
+  async function handleDeleteMessage(msg: ChatMessageRow) {
+    const canDelete = msg.sender_id === userId || (activeTab === "cabin" && isAdmin);
+    if (!canDelete) return;
+
+    setDeletingId(msg.id);
+    try {
+      if (schemaReady && !msg.id.startsWith("local-") && !msg.id.startsWith("bc-")) {
+        const supabase = createSupabaseBrowserClient();
+        const table = activeTab === "dm" ? "private_messages" : "cabin_messages";
+        const { error } = await supabase.from(table).delete().eq("id", msg.id);
+        if (error) {
+          pushToast(
+            `Gagal hapus di database (${error.message}). Pastikan phase3_5_launch_migration.sql sudah dijalankan.`,
+            "error"
+          );
+          return;
+        }
+      }
+      if (activeTab === "dm") {
+        onPrivateMessageDeleted(msg.id);
+      } else {
+        onCabinMessageDeleted(msg.id);
+      }
+      setConfirmDeleteId(null);
+      pushToast(
+        msg.sender_id !== userId
+          ? "Pesan member dihapus (Mode Developer)."
+          : "Pesan dihapus.",
+        "info"
+      );
+    } finally {
+      setDeletingId(null);
+    }
+  }
 
   const listEndRef = useRef<HTMLDivElement>(null);
 
@@ -119,8 +270,20 @@ export function BurrowChatPanel({
     });
   }, [cabinMessages]);
 
+  const favoriteList = useMemo(
+    () =>
+      Object.values(favoriteMessages).sort(
+        (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)
+      ),
+    [favoriteMessages]
+  );
+
   const displayedMessages =
-    activeTab === "cabin" ? recentCabinMessages : activeDmMessages;
+    activeTab === "cabin"
+      ? recentCabinMessages
+      : activeTab === "dm"
+        ? activeDmMessages
+        : favoriteList;
 
   // Auto-scroll to latest message when switching tabs or receiving messages
   useEffect(() => {
@@ -368,6 +531,19 @@ export function BurrowChatPanel({
             <PixelIcon name="inbox" className="h-3.5 w-3.5" />
             <span>PRIVATE DM ({friends.length})</span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("favorites")}
+            className={`pixel-btn inline-flex items-center gap-1.5 px-2.5 py-1 font-pixel text-[8px] cursor-pointer ${
+              activeTab === "favorites"
+                ? "bg-[#ffd166] text-[#2a1810]"
+                : "bg-[#523424] text-[#faf3e6] hover:bg-[#66412d]"
+            }`}
+          >
+            <Star className="h-3 w-3 shrink-0" />
+            <span>FAVORIT ({favoriteList.length})</span>
+          </button>
         </div>
 
         <div className="flex items-center gap-2 text-[11px] text-[#e6d5bc]">
@@ -421,7 +597,9 @@ export function BurrowChatPanel({
           <p className="py-4 text-center text-xs text-[#8c583a]">
             {activeTab === "cabin"
               ? "Belum ada pesan di Cabin Chat. Sapa teman atau lampirkan materi!"
-              : `Belum ada DM dengan ${selectedFriend?.display_name ?? "teman"}. Mulai obrolan belajar!`}
+              : activeTab === "favorites"
+                ? "Belum ada pesan favorit. Klik ikon bintang pada pesan untuk menyimpan secara privat."
+                : `Belum ada DM dengan ${selectedFriend?.display_name ?? "teman"}. Mulai obrolan belajar!`}
           </p>
         ) : (
           displayedMessages.map((msg, idx) => {
@@ -435,6 +613,13 @@ export function BurrowChatPanel({
               minute: "2-digit",
             });
             const isSaved = Boolean(savedCardIds[msg.id]);
+            const isFavorited = Boolean(favoriteMessages[msg.id]);
+            const canDelete =
+              activeTab !== "favorites" &&
+              (isMine || (activeTab === "cabin" && isAdmin));
+            const reactionEntries = Object.entries(msg.reactions ?? {}).filter(
+              ([, users]) => Array.isArray(users) && users.length > 0
+            );
 
             return (
               <React.Fragment key={msg.id}>
@@ -458,16 +643,150 @@ export function BurrowChatPanel({
                       : "bg-[#faf3e6] text-[#3b261c]"
                   }`}
                 >
-                  <div className="mb-0.5 flex items-center justify-between gap-3 text-[10px]">
-                    <span className="font-bold text-[#3b261c]">
+                  <div className="mb-1 flex items-center justify-between gap-2 text-[10px]">
+                    <span className="font-bold text-[#3b261c] truncate">
                       {isMine ? "Kamu" : msg.sender_name}
                     </span>
-                    <span className="text-[#8c583a]" suppressHydrationWarning>{timeLabel}</span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="text-[#8c583a]" suppressHydrationWarning>
+                        {timeLabel}
+                      </span>
+                      {activeTab === "cabin" && (
+                        <button
+                          type="button"
+                          title="Beri reaksi"
+                          aria-label="Beri reaksi pada pesan"
+                          onClick={() =>
+                            setReactPickerMsgId((cur) =>
+                              cur === msg.id ? null : msg.id
+                            )
+                          }
+                          className="p-0.5 text-[#6e4e37] hover:text-[#D97724] cursor-pointer"
+                        >
+                          <SmilePlus className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        title={
+                          isFavorited
+                            ? "Hapus dari favorit privat"
+                            : "Simpan ke favorit privat"
+                        }
+                        aria-label="Favoritkan pesan secara privat"
+                        onClick={() => toggleFavoriteMessage(msg)}
+                        className={`p-0.5 cursor-pointer ${
+                          isFavorited
+                            ? "text-[#D97724]"
+                            : "text-[#8c583a] hover:text-[#D97724]"
+                        }`}
+                      >
+                        <Star
+                          className="h-3.5 w-3.5"
+                          fill={isFavorited ? "currentColor" : "none"}
+                        />
+                      </button>
+                      {canDelete &&
+                        (confirmDeleteId === msg.id ? (
+                          <span className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={deletingId === msg.id}
+                              onClick={() => void handleDeleteMessage(msg)}
+                              className="border border-[#9e341e] bg-[#c84b31] px-1.5 py-0.5 font-pixel text-[7px] text-[#FFFDF9] cursor-pointer"
+                            >
+                              {deletingId === msg.id ? "..." : "HAPUS"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="text-[10px] font-bold text-[#6e4e37] hover:underline cursor-pointer"
+                            >
+                              Batal
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            title={
+                              !isMine && isAdmin
+                                ? "Hapus pesan member (Developer)"
+                                : "Hapus pesan"
+                            }
+                            aria-label="Hapus pesan"
+                            onClick={() => setConfirmDeleteId(msg.id)}
+                            className="p-0.5 text-[#9e341e]/80 hover:text-[#c84b31] cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        ))}
+                    </div>
                   </div>
                   {msg.text && (
                     <p className="whitespace-pre-wrap break-words leading-relaxed">
                       {msg.text}
                     </p>
+                  )}
+
+                  {/* WhatsApp-style Reaction Picker */}
+                  {activeTab === "cabin" && reactPickerMsgId === msg.id && (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1 border border-[#5C4033]/35 bg-[#FFFDF9] p-1">
+                      {REACTION_ITEMS.map((item) => {
+                        const Icon = item.icon;
+                        const reacted = Boolean(
+                          msg.reactions?.[item.code]?.includes(userId)
+                        );
+                        return (
+                          <button
+                            key={item.code}
+                            type="button"
+                            onClick={() => void handleToggleReaction(msg, item.code)}
+                            className={`inline-flex items-center gap-1 border px-1.5 py-0.5 text-[10px] font-bold cursor-pointer ${
+                              reacted
+                                ? item.activeClass
+                                : "border-[#5C4033]/30 bg-[#FAF3E6] text-[#2D1B10] hover:border-[#3B2314]"
+                            }`}
+                          >
+                            <Icon className="h-3 w-3 shrink-0" />
+                            <span>{item.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Active Reaction Pills */}
+                  {reactionEntries.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap gap-1">
+                      {reactionEntries.map(([code, users]) => {
+                        const meta = REACTION_ITEMS.find((r) => r.code === code);
+                        if (!meta) return null;
+                        const Icon = meta.icon;
+                        const reacted = users.includes(userId);
+                        return (
+                          <button
+                            key={code}
+                            type="button"
+                            disabled={activeTab !== "cabin"}
+                            onClick={() =>
+                              activeTab === "cabin" &&
+                              void handleToggleReaction(msg, meta.code)
+                            }
+                            className={`inline-flex items-center gap-1 border px-1.5 py-0.5 text-[10px] font-bold ${
+                              activeTab === "cabin" ? "cursor-pointer" : "cursor-default"
+                            } ${
+                              reacted
+                                ? meta.activeClass
+                                : "border-[#5C4033]/35 bg-[#FFFDF9] text-[#2D1B10]"
+                            }`}
+                          >
+                            <Icon className="h-2.5 w-2.5 shrink-0" />
+                            <span>{meta.label}</span>
+                            <span>{users.length}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   )}
 
                   {/* Clickable Study Material Card Attachment */}
@@ -654,7 +973,7 @@ export function BurrowChatPanel({
       )}
 
       {/* Chat Composer */}
-      {!(activeTab === "cabin" && isInvisible) && (
+      {activeTab !== "favorites" && !(activeTab === "cabin" && isInvisible) && (
         <form
           onSubmit={handleSend}
           className="flex items-center gap-2 border-t-2 border-[#3b261c] bg-[#faf3e6] px-3 py-2"

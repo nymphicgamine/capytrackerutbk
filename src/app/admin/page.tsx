@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
 export default async function AdminPage() {
   const data = await requireAuthenticatedBurrow();
 
-  if (!isAdminEmail(data.email)) {
+  if (!data.isAdmin && !isAdminEmail(data.email)) {
     redirect("/");
   }
 

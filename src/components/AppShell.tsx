@@ -470,7 +470,7 @@ export function AppShell({
               })}
             </nav>
 
-            <div className="border-t border-[#5C4033]/18 pt-2.5 space-y-1.5">
+            <div className="border-t-2 border-[#eadcc2]/60 pt-2.5 space-y-2">
               {data.isAdmin && (
                 <Link
                   href="/admin"
@@ -479,62 +479,63 @@ export function AppShell({
                     playSfx("nav");
                     setMobileNavOpen(false);
                   }}
-                  className={`nav-link-spring flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs font-bold ${
+                  className={`nav-link-spring flex items-center justify-between gap-2 border-2 px-2.5 py-1.5 text-xs font-bold ${
                     pathname === "/admin"
-                      ? "border border-[#3B2314] bg-[#3A7D44] text-[#FFFDF9]"
-                      : "border border-[#3A7D44]/50 bg-[#e7f6e9]/80 text-[#173a1d] hover:bg-[#d5f0d9]"
+                      ? "border-[#3B2314] bg-[#3A7D44] text-[#FFFDF9]"
+                      : "border-[#3A7D44] bg-[#e7f6e9] text-[#173a1d] hover:bg-[#d5f0d9]"
                   }`}
                 >
                   <span className="flex items-center gap-2 truncate">
                     <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-                    <span className="truncate">Panel Admin</span>
+                    <span className="truncate">Panel Admin (/admin)</span>
                   </span>
                   <span className="font-pixel text-[8px] shrink-0">DEV</span>
                 </Link>
               )}
 
-              <div className="flex items-center justify-between gap-2 px-1 pt-0.5 text-[11px] font-semibold">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFeedbackCategory("bug");
-                    setFeedbackOpen(true);
-                  }}
-                  className="inline-flex items-center gap-1 text-[var(--ink-muted)] hover:text-[#D97724] cursor-pointer transition-colors"
-                >
-                  <MessageSquarePlus className="h-3.5 w-3.5 shrink-0" />
-                  <span>Kritik &amp; Saran</span>
-                </button>
+              <PixelButton
+                type="button"
+                variant="secondary"
+                size="sm"
+                className="w-full"
+                onClick={() => {
+                  setFeedbackCategory("bug");
+                  setFeedbackOpen(true);
+                }}
+              >
+                <MessageSquarePlus className="h-3.5 w-3.5 shrink-0" />
+                <span>LAPOR KENDALA / SARAN</span>
+              </PixelButton>
 
-                <button
-                  type="button"
-                  onClick={() => setLogoutModalOpen(true)}
-                  className="text-[#c84b31] hover:underline cursor-pointer"
-                >
-                  Keluar
-                </button>
-              </div>
+              <PixelButton
+                type="button"
+                variant="danger"
+                size="sm"
+                className="w-full"
+                onClick={() => setLogoutModalOpen(true)}
+              >
+                KELUAR AKUN
+              </PixelButton>
 
-              <div className="focus-hide flex items-center justify-center gap-2 pt-1 text-[10px] text-[var(--ink-muted)]/85">
-                <a
-                  href="https://instagram.com/yayi.kha"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 hover:text-[var(--ink-primary)] transition-colors"
-                >
-                  <PixelIcon name="instagram" className="h-3 w-3" />
-                  <span>@yayi.kha</span>
-                </a>
-                <span>•</span>
-                <a
-                  href="https://x.com/secangkirkoopie"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="hover:text-[var(--ink-primary)] transition-colors"
-                >
-                  X @secangkirkoopie
-                </a>
-              </div>
+              <a
+                href="https://instagram.com/yayi.kha"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="focus-hide rpg-subcard flex items-center justify-center gap-1.5 border border-[#e3d2b4] bg-[#faf3e6] px-2 py-1 text-[11px] font-semibold text-[#6e4e37] transition-colors hover:border-[#3b261c] hover:text-[#2a1810]"
+              >
+                <PixelIcon name="instagram" className="h-3.5 w-3.5" />
+                <span>dibuat oleh @yayi.kha</span>
+              </a>
+
+              <a
+                href="https://x.com/secangkirkoopie"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="focus-hide rpg-subcard flex items-center justify-center gap-1.5 border border-[#e3d2b4] bg-[#faf3e6] px-2 py-1 text-[11px] font-semibold text-[#6e4e37] transition-colors hover:border-[#3b261c] hover:text-[#2a1810]"
+              >
+                <span className="font-pixel text-[9px]">X</span>
+                <span>twitter @secangkirkoopie</span>
+              </a>
             </div>
           </div>
         </aside>

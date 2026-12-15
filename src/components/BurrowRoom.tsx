@@ -508,6 +508,24 @@ export function BurrowRoom({
           created_at: String(payload.createdAt ?? new Date().toISOString()),
         });
       })
+      .on("broadcast", { event: "cabin-delete" }, ({ payload }) => {
+        if (!payload || typeof payload.messageId !== "string") return;
+        const msgId = payload.messageId;
+        setCabinMessages((prev) => prev.filter((m) => m.id !== msgId));
+      })
+      .on("broadcast", { event: "cabin-react" }, ({ payload }) => {
+        if (!payload || typeof payload.messageId !== "string") return;
+        const msgId = payload.messageId;
+        const nextReactions =
+          payload.reactions && typeof payload.reactions === "object"
+            ? (payload.reactions as Record<string, string[]>)
+            : {};
+        setCabinMessages((prev) =>
+          prev.map((m) =>
+            m.id === msgId ? { ...m, reactions: nextReactions } : m
+          )
+        );
+      })
       .on("broadcast", { event: "private-dm" }, ({ payload }) => {
         if (!payload || typeof payload.userId !== "string") return;
         const senderId = payload.userId;
@@ -613,6 +631,37 @@ export function BurrowRoom({
       }
     },
     [isInvisible, profile.id]
+  );
+
+  const handleCabinMessageDeleted = useCallback((messageId: string) => {
+    setCabinMessages((prev) => prev.filter((m) => m.id !== messageId));
+    if (channelRef.current) {
+      void channelRef.current.send({
+        type: "broadcast",
+        event: "cabin-delete",
+        payload: { messageId },
+      });
+    }
+  }, []);
+
+  const handlePrivateMessageDeleted = useCallback((messageId: string) => {
+    setPrivateMessages((prev) => prev.filter((m) => m.id !== messageId));
+  }, []);
+
+  const handleCabinReactionUpdated = useCallback(
+    (messageId: string, reactions: Record<string, string[]>) => {
+      setCabinMessages((prev) =>
+        prev.map((m) => (m.id === messageId ? { ...m, reactions } : m))
+      );
+      if (channelRef.current) {
+        void channelRef.current.send({
+          type: "broadcast",
+          event: "cabin-react",
+          payload: { messageId, reactions },
+        });
+      }
+    },
+    []
   );
 
   function handleFriendAdded(newFriend: AcceptedFriend) {
@@ -904,10 +953,11 @@ export function BurrowRoom({
         </div>
       </section>
 
-      {/* Fluid Cozy Pixel Chat Panel: Cabin Chat + Private DM + Attach Materi */}
+      {/* Fluid Cozy Pixel Chat Panel: Cabin Chat + Private DM + Reactions + Favorites */}
       <BurrowChatPanel
         userId={profile.id}
         senderName={greetingName}
+        isAdmin={Boolean(data.isAdmin)}
         progression={progression}
         isInvisible={isInvisible}
         friends={friends}
@@ -921,6 +971,9 @@ export function BurrowRoom({
         onSendDmBroadcast={handleSendDmBroadcast}
         onCabinMessageAdded={appendCabinMessage}
         onPrivateMessageAdded={appendPrivateMessage}
+        onCabinMessageDeleted={handleCabinMessageDeleted}
+        onPrivateMessageDeleted={handlePrivateMessageDeleted}
+        onCabinReactionUpdated={handleCabinReactionUpdated}
       />
     </div>
   );
