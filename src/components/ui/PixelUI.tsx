@@ -98,10 +98,10 @@ export function PixelCard({
 }: PixelCardProps) {
   const boxClass = variant === "dark" ? "pixel-box-dark" : "pixel-box";
   return (
-    <section className={`${boxClass} min-w-0 p-4 sm:p-5 space-y-3.5 ${className}`}>
+    <section className={`${boxClass} min-w-0 p-5 sm:p-6 space-y-4 ${className}`}>
       {(title || badge) && (
-        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[#5C4033]/18 pb-3">
-          <div className="min-w-0 flex-1">
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#5C4033]/15 pb-3.5">
+          <div className="min-w-0 flex-1 space-y-1">
             {title && (
               <h2 className="font-pixel text-[11px] sm:text-xs leading-relaxed break-words">
                 {title}
@@ -109,7 +109,7 @@ export function PixelCard({
             )}
             {subtitle && (
               <p
-                className={`mt-1 text-xs ${
+                className={`text-xs leading-relaxed ${
                   variant === "dark" ? "text-[#f3dfb9]/85" : "text-[var(--ink-muted)]"
                 }`}
               >

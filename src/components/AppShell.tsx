@@ -413,15 +413,15 @@ export function AppShell({
         </div>
       </header>
 
-      {/* Main Content + Minimalist Sidebar */}
-      <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col lg:flex-row gap-5 px-4 py-5">
+      {/* Main Content + Minimalist Airy Layout */}
+      <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col lg:flex-row gap-6 px-4 sm:px-6 py-6">
         <aside
           className={`${
             mobileNavOpen ? "block" : "hidden"
           } lg:block w-full lg:w-52 shrink-0`}
         >
-          <div className="pixel-box p-3 space-y-3">
-            <nav aria-label="Navigasi CAPYTRACKER" className="space-y-0.5">
+          <div className="pixel-box p-3.5 space-y-3.5">
+            <nav aria-label="Navigasi CAPYTRACKER" className="space-y-1">
               {NAV_DESTINATIONS.map((item) => {
                 const effectivePath = pendingHref ?? pathname;
                 const isActive =
