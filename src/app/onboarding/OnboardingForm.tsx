@@ -84,8 +84,8 @@ export function OnboardingForm({ profile }: { profile: Profile }) {
         return;
       }
 
-      pushToast("Burrow personalized! Let's begin at Level 1.", "success");
-      router.push("/");
+      pushToast("Burrow personalized! Ini panduan singkat buat mulai.", "success");
+      router.push("/?guide=1");
       router.refresh();
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to save.";
@@ -111,8 +111,8 @@ export function OnboardingForm({ profile }: { profile: Profile }) {
         return;
       }
 
-      pushToast("Skipped setup. You can edit preferences anytime in Settings.", "info");
-      router.push("/");
+      pushToast("Setup dilewati. Ini panduan singkat buat mulai!", "info");
+      router.push("/?guide=1");
       router.refresh();
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to skip.";

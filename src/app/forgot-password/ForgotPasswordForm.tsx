@@ -64,6 +64,10 @@ export function ForgotPasswordForm({
             If an account exists for <strong>{email}</strong>, a password
             recovery scroll is on its way.
           </p>
+          <p className="mt-2 border-t border-[#396a40]/30 pt-2 text-xs leading-relaxed">
+            Belum terlihat? Cek folder <strong>Spam / Promotions</strong> dan
+            tandai <strong>&quot;Not Spam&quot;</strong>.
+          </p>
         </div>
         <Link href="/login" className="block">
           <PixelButton type="button" variant="secondary" className="w-full">

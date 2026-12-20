@@ -26,8 +26,10 @@ import { IsometricCabinSvg } from "./IsometricCabinSvg";
 import { PixelCapybaraSprite } from "./PixelCapybaraSprite";
 import { useCapybaraLoadout } from "@/lib/useCapybaraLoadout";
 import { resolveProfileUsername } from "@/lib/username";
+import { HelpCircle } from "lucide-react";
 import { FriendsPopover } from "./FriendsPopover";
 import { BurrowChatPanel } from "./BurrowChatPanel";
+import { BurrowWelcomeGuide } from "./BurrowWelcomeGuide";
 import { PixelIcon, type PixelIconName } from "./ui/PixelIcons";
 
 interface CabinHotspot {
@@ -56,6 +58,7 @@ interface BurrowRoomProps {
   chatSchemaReady?: boolean;
   todayHabitsDone?: number;
   todayStudyMinutes?: number;
+  showGuideInitially?: boolean;
 }
 
 const CABIN_HOTSPOTS: CabinHotspot[] = [
@@ -64,7 +67,7 @@ const CABIN_HOTSPOTS: CabinHotspot[] = [
     href: "/feynman-tutor",
     title: "Tutor AI Feynman",
     objectLabel: "Sudut Perapian",
-    hint: "Jelaskan konsep UTBK di dekat perapian — hadir di Fase 4.",
+    hint: "Jelaskan konsep UTBK dengan bahasamu sendiri ke Prof. Capy.",
     positionClass: "top-[55%] left-[21%]",
     icon: "mic",
   },
@@ -82,7 +85,7 @@ const CABIN_HOTSPOTS: CabinHotspot[] = [
     href: "/study-map",
     title: "Peta Belajar",
     objectLabel: "Jendela Hujan",
-    hint: "Dashboard progres TPS vs LBM, langkah berikutnya & peta Bagian A–H.",
+    hint: "Dashboard progres TPS vs Literasi, jadwal SNBT 2027 & peta Bagian A–H.",
     positionClass: "top-[37%] left-[72%]",
     icon: "map",
   },
@@ -100,7 +103,7 @@ const CABIN_HOTSPOTS: CabinHotspot[] = [
     href: "/habits",
     title: "Kebiasaan Belajar",
     objectLabel: "Teh Hangat",
-    hint: "Timer Pomodoro & target harian — hadir di Fase 3.",
+    hint: "Timer fokus, bacaan LBE, 42+ Flashcard KBBI & target harian.",
     positionClass: "top-[66%] left-[78%]",
     icon: "tea",
   },
@@ -109,7 +112,7 @@ const CABIN_HOTSPOTS: CabinHotspot[] = [
     href: "/capybara-shop",
     title: "Capybara & Toko",
     objectLabel: "Karpet Rajut",
-    hint: "Aksesori Capybara & dekorasi kabin — hadir di Fase 5.",
+    hint: "Ruang ganti Capybara 5-slot, Toko Blind Box & Kebun Tumbuh.",
     positionClass: "top-[77%] left-[33%]",
     icon: "gift",
   },
@@ -142,8 +145,23 @@ export function BurrowRoom({
   chatSchemaReady = false,
   todayHabitsDone = 0,
   todayStudyMinutes = 0,
+  showGuideInitially = false,
 }: BurrowRoomProps) {
   const { profile, progression, capybara, friendsSchemaReady, unreadSharedCount } = data;
+  const [guideOpen, setGuideOpen] = useState(showGuideInitially);
+
+  useEffect(() => {
+    if (showGuideInitially) {
+      setGuideOpen(true);
+      return;
+    }
+    try {
+      const seen = window.localStorage.getItem(`capytracker_guide_seen_v1:${profile.id || "guest"}`);
+      if (seen !== "1") setGuideOpen(true);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [showGuideInitially, profile.id]);
   const { loadout: capyLoadout } = useCapybaraLoadout(profile.id, {
     fur: capybara.equipped_fur ?? undefined,
     head: capybara.equipped_accessory ?? "yuzu",
@@ -733,6 +751,16 @@ export function BurrowRoom({
 
             <button
               type="button"
+              onClick={() => setGuideOpen(true)}
+              aria-label="Buka panduan visual cara pakai"
+              className="pixel-btn inline-flex items-center gap-1.5 bg-[#523424] px-2.5 py-1.5 text-xs font-bold text-[#E9A825] hover:bg-[#66412d] cursor-pointer"
+            >
+              <HelpCircle className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden sm:inline">Panduan</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setShowLabels((prev) => !prev)}
               aria-pressed={showLabels}
               className={`pixel-btn inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold cursor-pointer ${
@@ -974,6 +1002,17 @@ export function BurrowRoom({
         onCabinMessageDeleted={handleCabinMessageDeleted}
         onPrivateMessageDeleted={handlePrivateMessageDeleted}
         onCabinReactionUpdated={handleCabinReactionUpdated}
+      />
+
+      <BurrowWelcomeGuide
+        userId={profile.id}
+        open={guideOpen}
+        onClose={() => setGuideOpen(false)}
+        fur={capyLoadout.fur}
+        head={capyLoadout.head}
+        outfit={capyLoadout.outfit}
+        prop={capyLoadout.prop}
+        face={capyLoadout.face}
       />
     </div>
   );

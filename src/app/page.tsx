@@ -12,7 +12,12 @@ import { countHabitCompletions, getTodayIsoLocal, type DailyHabitLogRow } from "
 
 export const dynamic = "force-dynamic";
 
-export default async function BurrowHomePage() {
+export default async function BurrowHomePage({
+  searchParams,
+}: {
+  searchParams?: Promise<{ guide?: string }>;
+}) {
+  const params = (await searchParams) ?? {};
   const data = await requireAuthenticatedBurrow();
 
   if (!data.profile.onboarding_completed) {
@@ -97,6 +102,7 @@ export default async function BurrowHomePage() {
         chatSchemaReady={chatSchemaReady}
         todayHabitsDone={todayHabitsDone}
         todayStudyMinutes={todayStudyMinutes}
+        showGuideInitially={params.guide === "1"}
       />
     </AppShell>
   );

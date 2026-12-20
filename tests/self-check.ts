@@ -804,4 +804,36 @@ for (const table of ["admin_emails", "user_feedback", "app_events"]) {
   );
 }
 
+// 18. Verify visual post-onboarding guide, lazy-loaded Recharts chart, clean BurrowRoom hints & spam-folder note
+assert.equal(
+  fs.existsSync(path.join(ROOT, "src", "components", "BurrowWelcomeGuide.tsx")),
+  true,
+  "Missing BurrowWelcomeGuide.tsx"
+);
+const burrowRoomSrc = fs.readFileSync(
+  path.join(ROOT, "src", "components", "BurrowRoom.tsx"),
+  "utf8"
+);
+assert.match(burrowRoomSrc, /BurrowWelcomeGuide/);
+assert.equal(/hadir di Fase/i.test(burrowRoomSrc), false, "Stale 'hadir di Fase' hint in BurrowRoom.tsx");
+
+const onboardingSrc = fs.readFileSync(
+  path.join(ROOT, "src", "app", "onboarding", "OnboardingForm.tsx"),
+  "utf8"
+);
+assert.match(onboardingSrc, /\/\?guide=1/, "Onboarding should redirect to /?guide=1");
+
+const analitikSrc = fs.readFileSync(
+  path.join(ROOT, "src", "components", "AnalitikClient.tsx"),
+  "utf8"
+);
+assert.match(analitikSrc, /next\/dynamic/, "AnalitikClient should lazy-load AnalitikScoreChart");
+assert.equal(/from "recharts"/.test(analitikSrc), false, "AnalitikClient should not eagerly import recharts");
+
+const signupSrc = fs.readFileSync(
+  path.join(ROOT, "src", "app", "signup", "SignupForm.tsx"),
+  "utf8"
+);
+assert.match(signupSrc, /Spam/, "SignupForm should remind users to check Spam folder");
+
 console.log("PASS: All Phase 3/5 Launch & UTBK-SNBT 2027 self-checks succeeded.");

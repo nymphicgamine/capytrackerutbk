@@ -102,6 +102,11 @@ export function SignupForm({
             We sent a confirmation link to <strong>{email}</strong>. Click it to
             open your clean Level 1 Burrow and personalize your study target.
           </p>
+          <p className="mt-2 border-t border-[#396a40]/30 pt-2 text-xs leading-relaxed">
+            Belum masuk Inbox? Cek folder <strong>Spam / Promotions</strong> lalu
+            klik <strong>&quot;Not Spam&quot;</strong> agar email berikutnya masuk
+            langsung ke Inbox.
+          </p>
         </div>
         <Link href="/login" className="block text-center">
           <PixelButton type="button" variant="secondary" className="w-full">
