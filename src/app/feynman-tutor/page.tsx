@@ -1,5 +1,6 @@
 import { requireAuthenticatedBurrow } from "@/lib/require-burrow";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { buildGuestFeynmanSessions } from "@/lib/guest";
 import { AppShell } from "@/components/AppShell";
 import { FeynmanTutorClient } from "@/components/FeynmanTutorClient";
 import type { FeynmanSessionRow } from "@/lib/phase3-data";
@@ -8,6 +9,19 @@ export const dynamic = "force-dynamic";
 
 export default async function FeynmanTutorPage() {
   const data = await requireAuthenticatedBurrow();
+
+  if (data.isGuest) {
+    return (
+      <AppShell data={data}>
+        <FeynmanTutorClient
+          data={data}
+          initialSessions={buildGuestFeynmanSessions()}
+          schemaReady={true}
+        />
+      </AppShell>
+    );
+  }
+
   const supabase = await createSupabaseServerClient();
 
   const { data: rows, error } = await supabase

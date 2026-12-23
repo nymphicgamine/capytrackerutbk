@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { Calendar, CheckCircle2, FileText, Info, Layers, ShieldAlert } from "lucide-react";
+import { Calendar, CheckCircle2, ChevronDown, ChevronUp, FileText, Info, Layers, ShieldAlert } from "lucide-react";
 import {
   UTBK_2027_META,
   UTBK_2027_RULES,
@@ -10,7 +10,8 @@ import {
   UTBK_SUBTESTS,
 } from "@/data/utbk2026Data";
 import { useUtbkTrackerStore } from "@/lib/useUtbkTrackerStore";
-import { PixelBadge, PixelButton, PixelCard, useToast } from "./ui/PixelUI";
+import { GUEST_READONLY_MESSAGE, isGuestUserId } from "@/lib/guest";
+import { PixelBadge, PixelButton, useToast } from "./ui/PixelUI";
 
 type InfoTab = "struktur" | "jadwal" | "aturan";
 
@@ -23,26 +24,49 @@ export function Utbk2027ReferencePanel({
 }) {
   const { pushToast } = useToast();
   const { state, setTargetDate } = useUtbkTrackerStore(userId, profileTargetDate);
+  const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<InfoTab>("struktur");
 
   const isOfficialKickoffSet = state.targetDate === "2027-04-20";
 
   return (
-    <PixelCard
-      title="ACUAN RESMI UTBK-SNBT 2027"
-      badge={
-        <div className="flex flex-wrap items-center gap-1.5">
-          <PixelBadge tone="moss">7 SUBTES • 160 SOAL</PixelBadge>
-          <PixelBadge tone="amber">195 MENIT</PixelBadge>
+    <section className="pixel-box min-w-0 p-3.5 sm:p-5 space-y-3.5">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="font-pixel text-[11px] sm:text-xs text-[var(--ink-primary)]">
+              ACUAN RESMI UTBK-SNBT 2027
+            </h2>
+            <PixelBadge tone="moss">7 SUBTES • 160 SOAL • 195 MENIT</PixelBadge>
+          </div>
+          {!open && (
+            <p className="text-xs text-[var(--ink-muted)]">
+              Struktur subtes resmi, jadwal SNPMB 2027, dan aturan biaya.
+            </p>
+          )}
         </div>
-      }
-    >
-      <div className="space-y-3">
+        <button
+          type="button"
+          onClick={() => setOpen((p) => !p)}
+          aria-expanded={open}
+          className="inline-flex min-h-[40px] sm:min-h-[36px] w-full sm:w-auto items-center justify-center gap-1.5 border border-[#5C4033]/35 bg-[#FAF3E6] rpg-subcard px-3 py-1.5 text-xs font-semibold text-[var(--ink-primary)] hover:border-[#3B2314] cursor-pointer shrink-0"
+        >
+          <span>{open ? "Tutup Acuan" : "Lihat Acuan"}</span>
+          {open ? (
+            <ChevronUp className="h-3.5 w-3.5" />
+          ) : (
+            <ChevronDown className="h-3.5 w-3.5" />
+          )}
+        </button>
+      </div>
+
+      {open && (
+      <div className="space-y-3 border-t border-[#5C4033]/15 pt-3.5">
         {/* Responsive 3-tab bar compatible with 360px mobile screens */}
         <div
           role="tablist"
           aria-label="Informasi Acuan UTBK-SNBT 2027"
-          className="flex flex-wrap items-center justify-between gap-2 border-b border-[#5C4033]/35 pb-2.5"
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-[#5C4033]/20 pb-3"
         >
           <div className="flex flex-wrap gap-1.5">
             {(
@@ -61,10 +85,10 @@ export function Utbk2027ReferencePanel({
                   role="tab"
                   aria-selected={active}
                   onClick={() => setTab(item.id)}
-                  className={`pixel-btn inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold cursor-pointer ${
+                  className={`inline-flex min-h-[40px] sm:min-h-[36px] items-center gap-1.5 border px-3 py-1.5 text-xs font-semibold cursor-pointer ${
                     active
-                      ? "bg-[#D97724] text-[#FFFDF9]"
-                      : "rpg-subcard bg-[#FAF3E6] text-[#2D1B10]"
+                      ? "border-[#3B2314] bg-[#D97724] text-[#FFFDF9] font-bold"
+                      : "rpg-subcard border-[#5C4033]/35 bg-[#FAF3E6] text-[#2D1B10] hover:border-[#3B2314]"
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5 shrink-0" />
@@ -80,6 +104,10 @@ export function Utbk2027ReferencePanel({
               variant="moss"
               size="sm"
               onClick={() => {
+                if (isGuestUserId(userId)) {
+                  pushToast(GUEST_READONLY_MESSAGE, "info");
+                  return;
+                }
                 setTargetDate("2027-04-20");
                 pushToast("Target countdown disetel ke Hari-1 UTBK (20 April 2027)!", "success");
               }}
@@ -222,6 +250,7 @@ export function Utbk2027ReferencePanel({
           </div>
         )}
       </div>
-    </PixelCard>
+      )}
+    </section>
   );
 }

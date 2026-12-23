@@ -119,6 +119,11 @@ export function useCapybaraLoadout(
 
   // Merge server unlocked items into local cache on mount without overwriting local multi-slot choices
   useEffect(() => {
+    if (uid === "guest") {
+      cacheByUser.set(uid, fallback);
+      emit();
+      return;
+    }
     const stored = readFromStorage(uid);
     if (!stored) {
       cacheByUser.set(uid, fallback);
@@ -143,6 +148,7 @@ export function useCapybaraLoadout(
 
   const updateLoadout = useCallback(
     (patch: Partial<CapybaraLoadout>) => {
+      if (uid === "guest") return;
       const current = getSnapshotFor(uid, fallback);
       const next: CapybaraLoadout = {
         ...current,

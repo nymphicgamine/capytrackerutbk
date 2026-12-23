@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { MessageSquarePlus, Send } from "lucide-react";
 import { useThemeMode } from "@/lib/useTheme";
+import { GUEST_READONLY_MESSAGE } from "@/lib/guest";
 import { PixelButton, PixelModal, useToast } from "./ui/PixelUI";
 
 type FeedbackCategory = "bug" | "fitur" | "ui" | "lainnya";
@@ -19,10 +20,12 @@ export function FeedbackModal({
   open,
   onClose,
   initialCategory = "bug",
+  isGuest = false,
 }: {
   open: boolean;
   onClose: () => void;
   initialCategory?: FeedbackCategory;
+  isGuest?: boolean;
 }) {
   const pathname = usePathname();
   const { wallpaper } = useThemeMode();
@@ -39,6 +42,10 @@ export function FeedbackModal({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (isGuest) {
+      pushToast(GUEST_READONLY_MESSAGE, "info");
+      return;
+    }
     const clean = message.trim();
     if (clean.length < 5) {
       pushToast("Tulis masukan minimal 5 karakter ya.", "info");

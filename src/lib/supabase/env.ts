@@ -43,6 +43,8 @@ export function sanitizeNextPath(nextParam: string | null | undefined, fallback 
   return trimmed;
 }
 
+export const GUEST_COOKIE_NAME = "capytracker_guest";
+
 const PUBLIC_AUTH_ROUTES = new Set([
   "/login",
   "/signup",
@@ -57,6 +59,12 @@ const REDIRECT_IF_AUTHENTICATED = new Set([
   "/forgot-password",
 ]);
 
+const GUEST_BLOCKED_ROUTES = new Set([
+  "/admin",
+  "/onboarding",
+  "/db-setup",
+]);
+
 export type RouteDecision =
   | { action: "allow" }
   | { action: "redirect"; pathname: string; query?: Record<string, string> };
@@ -64,9 +72,24 @@ export type RouteDecision =
 export function decideAuthRoute(
   pathname: string,
   configured: boolean,
-  isAuthenticated: boolean
+  isAuthenticated: boolean,
+  isGuest = false
 ): RouteDecision {
   const isPublicAuthRoute = PUBLIC_AUTH_ROUTES.has(pathname);
+
+  if (isAuthenticated) {
+    if (REDIRECT_IF_AUTHENTICATED.has(pathname)) {
+      return { action: "redirect", pathname: "/" };
+    }
+    return { action: "allow" };
+  }
+
+  if (isGuest) {
+    if (GUEST_BLOCKED_ROUTES.has(pathname)) {
+      return { action: "redirect", pathname: "/" };
+    }
+    return { action: "allow" };
+  }
 
   if (!configured) {
     if (!isPublicAuthRoute) {
@@ -79,16 +102,12 @@ export function decideAuthRoute(
     return { action: "allow" };
   }
 
-  if (!isAuthenticated && !isPublicAuthRoute) {
+  if (!isPublicAuthRoute) {
     return {
       action: "redirect",
       pathname: "/login",
       query: pathname !== "/" ? { next: pathname } : undefined,
     };
-  }
-
-  if (isAuthenticated && REDIRECT_IF_AUTHENTICATED.has(pathname)) {
-    return { action: "redirect", pathname: "/" };
   }
 
   return { action: "allow" };

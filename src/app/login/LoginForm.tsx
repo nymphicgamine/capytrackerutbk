@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { sanitizeNextPath } from "@/lib/supabase/env";
+import { enterGuestModeClient, exitGuestModeClient } from "@/lib/guest";
+import { PixelIcon } from "@/components/ui/PixelIcons";
 import { PixelButton, useToast } from "@/components/ui/PixelUI";
 
 export function LoginForm({
@@ -52,6 +54,7 @@ export function LoginForm({
         return;
       }
 
+      exitGuestModeClient();
       pushToast("Welcome back to The Burrow!", "success");
       const destination = sanitizeNextPath(nextPath, "/");
       router.push(destination);
@@ -63,6 +66,14 @@ export function LoginForm({
     } finally {
       setLoading(false);
     }
+  }
+
+  function handleEnterGuest() {
+    enterGuestModeClient();
+    pushToast("Masuk sebagai Tamu (Read-Only). Selamat menjelajah!", "info");
+    const destination = sanitizeNextPath(nextPath, "/");
+    router.push(destination);
+    router.refresh();
   }
 
   return (
@@ -131,7 +142,19 @@ export function LoginForm({
         ENTER THE BURROW
       </PixelButton>
 
-      <p className="pt-2 text-center text-xs text-[#6e4e37]">
+      <div className="border-t-2 border-[#eadcc2] pt-3">
+        <PixelButton
+          type="button"
+          variant="secondary"
+          onClick={handleEnterGuest}
+          className="w-full"
+        >
+          <PixelIcon name="burrow" className="h-3.5 w-3.5" />
+          <span>MASUK MODE TAMU (READ-ONLY)</span>
+        </PixelButton>
+      </div>
+
+      <p className="pt-1 text-center text-xs text-[#6e4e37]">
         New adventurer?{" "}
         <Link
           href="/signup"

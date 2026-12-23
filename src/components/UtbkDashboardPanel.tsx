@@ -6,12 +6,13 @@ import {
   ArrowRight,
   Calendar,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Download,
   HelpCircle,
   Layers,
   Scale,
   Sparkles,
-  Target,
 } from "lucide-react";
 import {
   PRIORITY_WEIGHTS,
@@ -20,6 +21,7 @@ import {
   type PriorityLevel,
 } from "@/data/utbk2026Data";
 import { formatUtbkCountdown } from "@/lib/types";
+import { GUEST_READONLY_MESSAGE, isGuestUserId } from "@/lib/guest";
 import { useUtbkTrackerStore } from "@/lib/useUtbkTrackerStore";
 import { UtbkProgressExportModal } from "./UtbkProgressExportModal";
 import {
@@ -40,31 +42,52 @@ export function UtbkDashboardPanel({
   dailyStudyMins: number;
 }) {
   const { pushToast } = useToast();
+  const isGuest = isGuestUserId(userId);
   const [aboutModalOpen, setAboutModalOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
 
+  const rawStore = useUtbkTrackerStore(userId, profileTargetDate);
   const {
     state,
     analytics,
-    updateSubmateri,
     setWeightedMode,
     setTargetDate,
-    resetAllProgress,
-    importJsonData,
     exportJsonString,
-  } = useUtbkTrackerStore(userId, profileTargetDate);
+  } = rawStore;
+  const updateSubmateri: typeof rawStore.updateSubmateri = (...args) => {
+    if (isGuest) {
+      pushToast(GUEST_READONLY_MESSAGE, "info");
+      return;
+    }
+    rawStore.updateSubmateri(...args);
+  };
+  const resetAllProgress = () => {
+    if (isGuest) {
+      pushToast(GUEST_READONLY_MESSAGE, "info");
+      return;
+    }
+    rawStore.resetAllProgress();
+  };
+  const importJsonData: typeof rawStore.importJsonData = (jsonText) => {
+    if (isGuest) {
+      pushToast(GUEST_READONLY_MESSAGE, "info");
+      return { ok: false, error: GUEST_READONLY_MESSAGE };
+    }
+    return rawStore.importJsonData(jsonText);
+  };
 
   const countdown = formatUtbkCountdown(state.targetDate, dailyStudyMins);
   const { totalStats, byCluster, bySection, byPriority, nextP1, reviewQueue } =
     analytics;
 
   return (
-    <section className="pixel-box rpg-appear min-w-0 p-3 space-y-2.5">
+    <section className="pixel-box rpg-appear min-w-0 p-3.5 sm:p-5 space-y-4">
       {/* Top Header + Mode Toggle + Single Export Modal Trigger */}
-      <div className="flex flex-wrap items-start justify-between gap-2.5 border-b border-[#5C4033]/35 pb-3">
-        <div className="min-w-0 flex-1 space-y-1.5">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-[#5C4033]/20 pb-3.5">
+        <div className="min-w-0 flex-1 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="font-pixel text-xs sm:text-sm text-[#D97724]">
+            <h2 className="font-pixel text-[11px] sm:text-xs text-[#D97724]">
               PETA BELAJAR UTBK-SNBT 2027
             </h2>
             <PixelBadge tone="amber">
@@ -77,14 +100,14 @@ export function UtbkDashboardPanel({
           <div
             role="group"
             aria-label="Mode perhitungan progres"
-            className="inline-flex border border-[#5C4033]/50 bg-[#FAF3E6] rpg-subcard p-0.5"
+            className="inline-flex border border-[#5C4033]/35 bg-[#FAF3E6] rpg-subcard p-0.5"
           >
             <button
               type="button"
               onClick={() => setWeightedMode(false)}
-              className={`whitespace-nowrap px-2.5 py-1 text-xs font-bold transition-colors cursor-pointer ${
+              className={`min-h-[36px] whitespace-nowrap px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer ${
                 !state.weightedMode
-                  ? "bg-[#2D1B10] text-[#E9A825]"
+                  ? "bg-[#2D1B10] text-[#E9A825] font-bold"
                   : "text-[#2D1B10] hover:bg-[#FFFDF9]/60"
               }`}
             >
@@ -93,9 +116,9 @@ export function UtbkDashboardPanel({
             <button
               type="button"
               onClick={() => setWeightedMode(true)}
-              className={`inline-flex items-center gap-1 whitespace-nowrap px-2.5 py-1 text-xs font-bold transition-colors cursor-pointer ${
+              className={`inline-flex min-h-[36px] items-center gap-1 whitespace-nowrap px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer ${
                 state.weightedMode
-                  ? "bg-[#D97724] text-[#FFFDF9]"
+                  ? "bg-[#D97724] text-[#FFFDF9] font-bold"
                   : "text-[#2D1B10] hover:bg-[#FFFDF9]/60"
               }`}
             >
@@ -111,7 +134,7 @@ export function UtbkDashboardPanel({
             onClick={() => setExportModalOpen(true)}
           >
             <Download className="h-3.5 w-3.5 shrink-0" />
-            <span>Unduh Progres Belajar</span>
+            <span>Ekspor</span>
           </PixelButton>
 
           <button
@@ -119,7 +142,7 @@ export function UtbkDashboardPanel({
             onClick={() => setAboutModalOpen(true)}
             aria-label="Tentang UTBK 2027 dan Legenda Prioritas"
             title="Tentang & Legenda Prioritas"
-            className="inline-flex items-center gap-1 border border-[#5C4033]/50 bg-[#FAF3E6] rpg-subcard px-2.5 py-1.5 text-xs font-bold text-[#6e4e37] hover:text-[#2D1B10] cursor-pointer"
+            className="inline-flex min-h-[40px] sm:min-h-[34px] items-center gap-1 border border-[#5C4033]/35 bg-[#FAF3E6] rpg-subcard px-2.5 py-1.5 text-xs font-semibold text-[#6e4e37] hover:text-[#2D1B10] cursor-pointer"
           >
             <HelpCircle className="h-3.5 w-3.5 shrink-0" />
             <span className="hidden sm:inline">Legenda</span>
@@ -128,214 +151,201 @@ export function UtbkDashboardPanel({
       </div>
 
       {/* Hero Step: Lanjutkan Belajar — Satu Langkah Berikutnya */}
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
-        <div className="lg:col-span-7 border border-[#5C4033]/50 bg-[#2D1B10] p-3 sm:p-4 text-[#FFFDF9] flex flex-col justify-between gap-3">
-          <div className="space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 font-pixel text-[10px] text-[#E9A825]">
-                <Sparkles className="h-3.5 w-3.5 shrink-0" />
-                <span>LANJUTKAN BELAJAR — SATU LANGKAH BERIKUTNYA</span>
-              </span>
-              {reviewQueue.length > 0 && (
-                <Link
-                  href="/materials?review=1"
-                  className="whitespace-nowrap shrink-0 border border-[#E9A825]/60 bg-[#3B2314] px-2 py-0.5 text-[11px] font-bold text-[#E9A825] hover:bg-[#4e301d]"
-                >
-                  {reviewQueue.length} Perlu Review
-                </Link>
-              )}
-            </div>
-
-            {nextP1 ? (
-              <div className="space-y-1.5">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <PixelBadge tone="berry">{nextP1.priority}</PixelBadge>
-                  <PixelBadge tone="amber">Bagian {nextP1.section}</PixelBadge>
-                  {nextP1.isNew && <PixelBadge tone="moss">BARU 2027</PixelBadge>}
-                  {nextP1.subtests.map((st) => (
-                    <PixelBadge key={st} tone="wood">
-                      {st}
-                    </PixelBadge>
-                  ))}
-                </div>
-                <p className="pt-1 text-xs text-[#e8d6bc]">
-                  {nextP1.sectionTitle} • {nextP1.topicGroup}
-                </p>
-                <h3 className="text-base sm:text-lg font-bold text-[#FFFDF9] capitalize">
-                  {nextP1.title}
-                </h3>
-              </div>
-            ) : (
-              <p className="text-sm text-[#e8d6bc]">
-                Semua submateri UTBK-SNBT 2027 sudah selesai dipelajari.
-              </p>
+      <div className="border border-[#5C4033]/40 bg-[#2D1B10] p-3.5 sm:p-5 text-[#FFFDF9] flex flex-col justify-between gap-3">
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-pixel text-[10px] text-[#E9A825]">
+              <Sparkles className="h-3.5 w-3.5 shrink-0" />
+              <span>LANGKAH BERIKUTNYA</span>
+            </span>
+            {reviewQueue.length > 0 && (
+              <Link
+                href="/materials?review=1"
+                className="whitespace-nowrap shrink-0 border border-[#E9A825]/60 bg-[#3B2314] px-2.5 py-1 text-xs font-semibold text-[#E9A825] hover:bg-[#4e301d]"
+              >
+                {reviewQueue.length} Perlu Review
+              </Link>
             )}
           </div>
 
-          {nextP1 && (
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#5C4033]/50 pt-3">
-              <Link href={`/materials?section=${nextP1.section}`}>
-                <PixelButton type="button" variant="primary" size="sm">
-                  <span>Buka Bagian {nextP1.section}</span>
-                  <ArrowRight className="h-3.5 w-3.5 shrink-0" />
-                </PixelButton>
-              </Link>
-
-              <button
-                type="button"
-                onClick={() => {
-                  updateSubmateri(nextP1.id, { status: "Selesai" }, true);
-                  pushToast(`"${nextP1.title}" ditandai Selesai!`, "success");
-                }}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#c7e6cb] underline hover:text-[#FFFDF9] cursor-pointer"
-              >
-                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                <span>Tandai Selesai</span>
-              </button>
+          {nextP1 ? (
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <PixelBadge tone="berry">{nextP1.priority}</PixelBadge>
+                <PixelBadge tone="amber">Bagian {nextP1.section}</PixelBadge>
+                {nextP1.isNew && <PixelBadge tone="moss">BARU 2027</PixelBadge>}
+              </div>
+              <p className="pt-0.5 text-xs text-[#e8d6bc]">
+                {nextP1.sectionTitle} • {nextP1.topicGroup}
+              </p>
+              <h3 className="text-base sm:text-lg font-bold text-[#FFFDF9] capitalize">
+                {nextP1.title}
+              </h3>
             </div>
+          ) : (
+            <p className="text-sm text-[#e8d6bc]">
+              Semua submateri UTBK-SNBT 2027 sudah selesai dipelajari.
+            </p>
           )}
         </div>
 
-        {/* Progres per Prioritas (P1 / P2 / P3) */}
-        <div className="rpg-subcard lg:col-span-5 border border-[#5C4033]/50 bg-[#FAF3E6] p-4 sm:p-5 space-y-3.5">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="font-pixel text-[10px]">PROGRES PER PRIORITAS</h3>
-            <span className="whitespace-nowrap shrink-0 text-[11px] font-semibold text-[#6e4e37]">
-              {state.weightedMode ? "Berbobot" : "Standar"}
-            </span>
-          </div>
+        {nextP1 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#5C4033]/50 pt-3">
+            <Link href={`/materials?section=${nextP1.section}`}>
+              <PixelButton type="button" variant="primary" size="sm">
+                <span>Buka Bagian {nextP1.section}</span>
+                <ArrowRight className="h-3.5 w-3.5 shrink-0" />
+              </PixelButton>
+            </Link>
 
-          {(
-            [
-              {
-                p: "P1" as PriorityLevel,
-                title: "P1 — Fondasi Wajib",
-                tone: "moss" as const,
-              },
-              {
-                p: "P2" as PriorityLevel,
-                title: "P2 — Penguat Skor",
-                tone: "amber" as const,
-              },
-              {
-                p: "P3" as PriorityLevel,
-                title: "P3 — Pelengkap",
-                tone: "sky" as const,
-              },
-            ] as const
-          ).map(({ p, title, tone }) => {
-            const st = byPriority[p];
-            return (
-              <PixelProgressBar
-                key={p}
-                value={st.completed}
-                max={st.total}
-                label={`${title} (${st.pct}%)`}
-                tone={tone}
-              />
-            );
-          })}
-        </div>
+            <button
+              type="button"
+              onClick={() => {
+                updateSubmateri(nextP1.id, { status: "Selesai" }, true);
+                pushToast(`"${nextP1.title}" ditandai Selesai!`, "success");
+              }}
+              className="inline-flex min-h-[38px] items-center gap-1.5 text-xs font-semibold text-[#c7e6cb] underline hover:text-[#FFFDF9] cursor-pointer"
+            >
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+              <span>Tandai Selesai</span>
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* Overview Stats: Total + TPS + LBM + Countdown (Responsive 2-col, never cramped 4-col) */}
-      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-        <div className="rpg-subcard min-w-0 border border-[#5C4033]/50 bg-[#FAF3E6] p-3 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-pixel text-[10px] text-[#3A7D44]">
-              TOTAL PROGRES
+      {/* Compact Glanceable Progress Bar + Collapsible Detailed Stats */}
+      <div className="rpg-subcard border border-[#5C4033]/25 bg-[#FAF3E6] p-3 sm:p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-4 text-xs sm:text-sm tabular-nums">
+            <span>
+              Total: <strong className="text-[#3A7D44]">{totalStats.pct}%</strong>{" "}
+              <span className="text-[var(--ink-muted)]">
+                ({totalStats.completed}/{totalStats.total})
+              </span>
             </span>
-            <Target className="h-4 w-4 shrink-0 text-[#3A7D44]" />
+            <span>
+              TPS: <strong>{byCluster.TPS.pct}%</strong>
+            </span>
+            <span>
+              Literasi: <strong>{byCluster.LBM.pct}%</strong>
+            </span>
           </div>
-          <p className="font-retro text-4xl font-bold leading-none">
-            {totalStats.pct}%
-          </p>
-          <p className="text-xs text-[#6e4e37]">
-            {totalStats.completed} selesai • {totalStats.inProgress} sedang dari{" "}
-            {totalStats.total} submateri
-          </p>
-          <PixelProgressBar
-            value={Math.round(totalStats.pct)}
-            max={100}
-            tone="moss"
-          />
+          <button
+            type="button"
+            onClick={() => setDetailsOpen((p) => !p)}
+            aria-expanded={detailsOpen}
+            className="inline-flex min-h-[38px] items-center gap-1.5 border border-[#5C4033]/35 bg-[#FFFDF9] rpg-surface px-3 py-1.5 text-xs font-semibold text-[var(--ink-primary)] hover:border-[#3B2314] cursor-pointer"
+          >
+            <span>{detailsOpen ? "Sembunyikan Detail" : "Detail & Prioritas"}</span>
+            {detailsOpen ? (
+              <ChevronUp className="h-3.5 w-3.5" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5" />
+            )}
+          </button>
         </div>
 
-        <div className="rpg-subcard min-w-0 border border-[#5C4033]/50 bg-[#FAF3E6] p-3 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-pixel text-[10px] text-[#D97724]">
-              HITUNG MUNDUR UTBK
-            </span>
-            <Calendar className="h-4 w-4 shrink-0 text-[#D97724]" />
-          </div>
-          <p className="font-retro text-3xl font-bold leading-none">
-            {countdown.daysRemaining !== null && countdown.daysRemaining >= 0
-              ? `H-${countdown.daysRemaining}`
-              : countdown.badgeText}
-          </p>
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            <label
-              htmlFor="dashboard-target-date"
-              className="text-[11px] font-bold text-[#6e4e37]"
-            >
-              Target Ujian:
-            </label>
-            <input
-              id="dashboard-target-date"
-              type="date"
-              value={state.targetDate}
-              onChange={(e) => {
-                if (e.target.value) {
-                  setTargetDate(e.target.value);
-                  pushToast("Tanggal target UTBK diperbarui!", "success");
-                }
-              }}
-              className="pixel-input px-2.5 py-1 text-xs font-bold"
-            />
-          </div>
-        </div>
+        <PixelProgressBar
+          value={Math.round(totalStats.pct)}
+          max={100}
+          tone="moss"
+        />
 
-        <div className="rpg-subcard min-w-0 border border-[#5C4033]/50 bg-[#FAF3E6] p-3 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-pixel text-[10px] text-[#D97724]">
-              KELOMPOK 1: TPS
-            </span>
-            <Layers className="h-4 w-4 shrink-0 text-[#D97724]" />
-          </div>
-          <p className="font-retro text-4xl font-bold leading-none">
-            {byCluster.TPS.pct}%
-          </p>
-          <p className="text-xs text-[#6e4e37]">
-            {UTBK_CLUSTERS.TPS.description} • {byCluster.TPS.completed}/
-            {byCluster.TPS.total}
-          </p>
-          <PixelProgressBar
-            value={Math.round(byCluster.TPS.pct)}
-            max={100}
-            tone="amber"
-          />
-        </div>
+        {detailsOpen && (
+          <div className="space-y-4 border-t border-[#5C4033]/15 pt-3.5">
+            <div className="space-y-2.5">
+              {(
+                [
+                  {
+                    p: "P1" as PriorityLevel,
+                    title: "P1 — Fondasi Wajib",
+                    tone: "moss" as const,
+                  },
+                  {
+                    p: "P2" as PriorityLevel,
+                    title: "P2 — Penguat Skor",
+                    tone: "amber" as const,
+                  },
+                  {
+                    p: "P3" as PriorityLevel,
+                    title: "P3 — Pelengkap",
+                    tone: "sky" as const,
+                  },
+                ] as const
+              ).map(({ p, title, tone }) => {
+                const st = byPriority[p];
+                return (
+                  <PixelProgressBar
+                    key={p}
+                    value={st.completed}
+                    max={st.total}
+                    label={`${title} (${st.pct}%)`}
+                    tone={tone}
+                  />
+                );
+              })}
+            </div>
 
-        <div className="rpg-subcard min-w-0 border border-[#5C4033]/50 bg-[#FAF3E6] p-3 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-pixel text-[10px] text-[#3A7D44]">
-              KELOMPOK 2: LITERASI
-            </span>
-            <Layers className="h-4 w-4 shrink-0 text-[#3A7D44]" />
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="border border-[#5C4033]/25 bg-[#FFFDF9] rpg-surface p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-pixel text-[9px] text-[#D97724]">
+                    HITUNG MUNDUR UTBK
+                  </span>
+                  <Calendar className="h-4 w-4 shrink-0 text-[#D97724]" />
+                </div>
+                <p className="text-2xl font-bold tabular-nums leading-tight">
+                  {countdown.daysRemaining !== null && countdown.daysRemaining >= 0
+                    ? `H-${countdown.daysRemaining}`
+                    : countdown.badgeText}
+                </p>
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <label
+                    htmlFor="dashboard-target-date"
+                    className="text-xs font-semibold text-[#6e4e37]"
+                  >
+                    Target:
+                  </label>
+                  <input
+                    id="dashboard-target-date"
+                    type="date"
+                    value={state.targetDate}
+                    onChange={(e) => {
+                      if (e.target.value) {
+                        setTargetDate(e.target.value);
+                        pushToast("Tanggal target UTBK diperbarui!", "success");
+                      }
+                    }}
+                    className="pixel-input min-h-[38px] px-2.5 py-1 text-xs font-semibold"
+                  />
+                </div>
+              </div>
+
+              <div className="border border-[#5C4033]/25 bg-[#FFFDF9] rpg-surface p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-pixel text-[9px] text-[#3A7D44]">
+                    TPS VS LITERASI
+                  </span>
+                  <Layers className="h-4 w-4 shrink-0 text-[#3A7D44]" />
+                </div>
+                <div className="space-y-2 pt-0.5">
+                  <PixelProgressBar
+                    value={byCluster.TPS.completed}
+                    max={byCluster.TPS.total}
+                    label={`TPS (${byCluster.TPS.pct}%)`}
+                    tone="amber"
+                  />
+                  <PixelProgressBar
+                    value={byCluster.LBM.completed}
+                    max={byCluster.LBM.total}
+                    label={`Literasi (${byCluster.LBM.pct}%)`}
+                    tone="sky"
+                  />
+                </div>
+              </div>
+            </div>
           </div>
-          <p className="font-retro text-4xl font-bold leading-none">
-            {byCluster.LBM.pct}%
-          </p>
-          <p className="text-xs text-[#6e4e37]">
-            {UTBK_CLUSTERS.LBM.description} • {byCluster.LBM.completed}/
-            {byCluster.LBM.total}
-          </p>
-          <PixelProgressBar
-            value={Math.round(byCluster.LBM.pct)}
-            max={100}
-            tone="sky"
-          />
-        </div>
+        )}
       </div>
 
       {/* Unified Export Modal (JPG / PNG + JSON + Demo Seed) */}

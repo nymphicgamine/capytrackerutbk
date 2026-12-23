@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { GUEST_ONLINE_FRIENDS } from "@/lib/guest";
 import {
   BURROW_PRESENCE_CHANNEL,
   DEFAULT_CAPY_POS,
@@ -65,9 +66,9 @@ const CABIN_HOTSPOTS: CabinHotspot[] = [
   {
     id: "feynman-tutor",
     href: "/feynman-tutor",
-    title: "Tutor AI Feynman",
+    title: "Learn with Mapu",
     objectLabel: "Sudut Perapian",
-    hint: "Jelaskan konsep UTBK dengan bahasamu sendiri ke Prof. Capy.",
+    hint: "Jelaskan konsep UTBK lewat teks atau suara realtime bareng Mapu.",
     positionClass: "top-[55%] left-[21%]",
     icon: "mic",
   },
@@ -172,7 +173,7 @@ export function BurrowRoom({
 
   const [friends, setFriends] = useState<AcceptedFriend[]>(data.friends);
   const [onlineFriends, setOnlineFriends] = useState<OnlineFriendPresence[]>(
-    []
+    () => (data.isGuest ? GUEST_ONLINE_FRIENDS : [])
   );
   const [statusText, setStatusText] = useState<string>(STATUS_PRESETS[0]);
   const [hoveredSpot, setHoveredSpot] = useState<CabinHotspot | null>(null);
@@ -437,6 +438,10 @@ export function BurrowRoom({
 
   // Realtime Presence (online/offline + profile + study status) + Broadcast (capy-move + cabin-chat)
   useEffect(() => {
+    if (data.isGuest) {
+      setOnlineFriends(isInvisible ? [] : GUEST_ONLINE_FRIENDS);
+      return;
+    }
     if (isInvisible) {
       setOnlineFriends([]);
       setFriendMoves({});
@@ -593,6 +598,7 @@ export function BurrowRoom({
     showTimedChatBubble,
     appendCabinMessage,
     appendPrivateMessage,
+    data.isGuest,
   ]);
 
   function handleStatusChange(nextStatus: string) {
@@ -704,11 +710,11 @@ export function BurrowRoom({
   const selfIsChatBubble = Boolean(chatBubbles[profile.id]);
 
   return (
-    <div className="min-w-0 space-y-3.5">
+    <div className="min-w-0 space-y-4">
       {/* Main 2.5D Isometric Rainy-Night Cabin Panel */}
       <section className="pixel-box overflow-visible">
         {/* Compact Cabin Header */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5 border-b-2 border-[#3B2314] bg-[#2D1B10] px-4 py-2.5 text-[#fffdf9]">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#5C4033]/60 bg-[#2D1B10] px-3 sm:px-4 py-2.5 text-[#fffdf9]">
           <div className="flex items-center gap-2.5">
             <h1 className="font-pixel text-xs sm:text-sm text-[#E9A825]">
               THE BURROW
@@ -716,18 +722,18 @@ export function BurrowRoom({
             {isInvisible ? (
               <span className="inline-flex items-center gap-1.5 border border-[#8c583a] bg-[#261710] px-2 py-0.5 text-[11px] font-semibold text-[#E9A825]">
                 <PixelIcon name="eyeOff" className="h-3.5 w-3.5" />
-                <span>Mode Tak Terlihat • Fokus Mandiri</span>
+                <span>Fokus Mandiri</span>
               </span>
             ) : (
-              <span className="hidden sm:inline-block border border-[#8c583a] bg-[#261710] px-2 py-0.5 text-[11px] font-semibold text-[#faf3e6]">
+              <span className="hidden sm:inline-block border border-[#8c583a]/70 bg-[#261710] px-2 py-0.5 text-[11px] font-semibold text-[#faf3e6]">
                 {countdown.badgeText}
               </span>
             )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex items-center gap-1.5 border-2 border-[#8c583a] bg-[#261710] px-2 py-1">
-              <PixelIcon name="speech" className="h-3.5 w-3.5" />
+            <div className="inline-flex min-h-[38px] items-center gap-1.5 border border-[#8c583a]/80 bg-[#261710] px-2.5 py-1">
+              <PixelIcon name="speech" className="h-3.5 w-3.5 shrink-0" />
               <label htmlFor="burrow-status-select" className="sr-only">
                 Status belajar di kabin
               </label>
@@ -753,7 +759,7 @@ export function BurrowRoom({
               type="button"
               onClick={() => setGuideOpen(true)}
               aria-label="Buka panduan visual cara pakai"
-              className="pixel-btn inline-flex items-center gap-1.5 bg-[#523424] px-2.5 py-1.5 text-xs font-bold text-[#E9A825] hover:bg-[#66412d] cursor-pointer"
+              className="pixel-btn inline-flex min-h-[38px] items-center gap-1.5 bg-[#523424] px-2.5 py-1.5 text-xs font-bold text-[#E9A825] hover:bg-[#66412d] cursor-pointer"
             >
               <HelpCircle className="h-3.5 w-3.5 shrink-0" />
               <span className="hidden sm:inline">Panduan</span>
@@ -763,14 +769,14 @@ export function BurrowRoom({
               type="button"
               onClick={() => setShowLabels((prev) => !prev)}
               aria-pressed={showLabels}
-              className={`pixel-btn inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold cursor-pointer ${
+              className={`pixel-btn inline-flex min-h-[38px] items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold cursor-pointer ${
                 showLabels
                   ? "bg-[#E9A825] text-[#2D1B10]"
                   : "bg-[#523424] text-[#faf3e6] hover:bg-[#66412d]"
               }`}
             >
               <PixelIcon name="tag" className="h-3.5 w-3.5" />
-              <span>{showLabels ? "Sembunyikan Label" : "Tampilkan Label"}</span>
+              <span className="hidden sm:inline">{showLabels ? "Tutup Label" : "Label"}</span>
             </button>
 
             <FriendsPopover
@@ -951,29 +957,34 @@ export function BurrowRoom({
       </section>
 
       {/* Compact Daily Summary Strip */}
-      <section className="pixel-box p-3">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
+      <section className="pixel-box p-3.5 sm:p-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div className="min-w-0 flex-1 space-y-1">
             <h2 className="font-pixel text-[10px] text-[#D97724]">
-              RINGKASAN HARIAN THE BURROW
+              RINGKASAN HARIAN
             </h2>
-            <p className="text-xs text-[var(--ink-muted)]">
-              Kebiasaan hari ini: <strong>{todayHabitsDone}/4</strong> • Fokus:{" "}
-              <strong>{todayStudyMinutes} mnt</strong> / target{" "}
-              {profile.daily_study_target_mins} mnt • Streak:{" "}
-              <strong>{progression.streak} hari</strong>
+            <p className="text-xs sm:text-sm text-[var(--ink-muted)] tabular-nums">
+              Kebiasaan: <strong>{todayHabitsDone}/4</strong> • Fokus:{" "}
+              <strong>{todayStudyMinutes}m</strong>/{profile.daily_study_target_mins}m • Streak:{" "}
+              <strong>{progression.streak} hr</strong>
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <Link
+              href="/feynman-tutor"
+              className="pixel-btn inline-flex min-h-[40px] sm:min-h-[36px] items-center gap-1.5 bg-[#D97724] px-3 py-1.5 text-xs font-bold text-[#FFFDF9]"
+            >
+              <span>Learn with Mapu</span>
+            </Link>
+            <Link
               href="/habits"
-              className="pixel-btn inline-flex items-center gap-1.5 bg-[#3A7D44] px-2.5 py-1.5 text-xs font-bold text-[#FFFDF9]"
+              className="pixel-btn inline-flex min-h-[40px] sm:min-h-[36px] items-center gap-1.5 bg-[#3A7D44] px-3 py-1.5 text-xs font-bold text-[#FFFDF9]"
             >
               <span>Mulai Kebiasaan</span>
             </Link>
             <Link
               href="/study-map"
-              className="pixel-btn inline-flex items-center gap-1.5 bg-[#FAF3E6] px-2.5 py-1.5 text-xs font-bold text-[#2D1B10] rpg-subcard"
+              className="pixel-btn inline-flex min-h-[40px] sm:min-h-[36px] items-center gap-1.5 bg-[#FAF3E6] px-3 py-1.5 text-xs font-bold text-[#2D1B10] rpg-subcard"
             >
               <span>Peta Belajar</span>
             </Link>

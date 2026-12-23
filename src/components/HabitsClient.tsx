@@ -25,6 +25,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { GUEST_READONLY_MESSAGE, isGuestUserId } from "@/lib/guest";
 import { awardUserRewards } from "@/lib/progression";
 import { playSfx } from "@/lib/sfx";
 import { resolveProfileUsername } from "@/lib/username";
@@ -70,6 +71,7 @@ export function HabitsClient({
   const router = useRouter();
   const { pushToast } = useToast();
   const userId = data.profile.id;
+  const isGuest = Boolean(data.isGuest) || isGuestUserId(userId);
   const todayIso = useMemo(() => getTodayIsoLocal(), []);
 
   const [logs, setLogs] = useState<DailyHabitLogRow[]>(initialLogs);
@@ -149,6 +151,10 @@ export function HabitsClient({
     patch: Partial<DailyHabitLogRow>,
     reward?: { xp: number; coins: number; label: string }
   ) {
+    if (isGuest) {
+      pushToast(GUEST_READONLY_MESSAGE, "info");
+      return;
+    }
     const merged: DailyHabitLogRow = {
       ...todayLog,
       ...patch,
@@ -271,6 +277,7 @@ export function HabitsClient({
   const [customArti, setCustomArti] = useState("");
 
   useEffect(() => {
+    if (isGuest) return;
     try {
       const raw = window.localStorage.getItem(kbbiStorageKey);
       if (raw) {
@@ -290,7 +297,7 @@ export function HabitsClient({
     } catch {
       // Ignore malformed localStorage
     }
-  }, [kbbiStorageKey, kbbiCustomKey, kbbiDeckKey]);
+  }, [isGuest, kbbiStorageKey, kbbiCustomKey, kbbiDeckKey]);
 
   const allKbbiPairs = useMemo<KbbiBakuPair[]>(
     () => [...customKbbiPairs, ...KBBI_BAKU_PAIRS],
@@ -298,6 +305,10 @@ export function HabitsClient({
   );
 
   function updateKbbiEntry(id: string, patch: Partial<{ hafal: boolean; note: string }>) {
+    if (isGuest) {
+      pushToast(GUEST_READONLY_MESSAGE, "info");
+      return;
+    }
     setKbbiState((prev) => {
       const cur = prev[id] ?? { hafal: false, note: "" };
       const next = { ...prev, [id]: { ...cur, ...patch } };
@@ -311,6 +322,10 @@ export function HabitsClient({
   }
 
   function toggleFlashcardDeck(pair: KbbiBakuPair) {
+    if (isGuest) {
+      pushToast(GUEST_READONLY_MESSAGE, "info");
+      return;
+    }
     setDeckIds((prev) => {
       const exists = prev.includes(pair.id);
       const next = exists ? prev.filter((x) => x !== pair.id) : [pair.id, ...prev];
@@ -331,6 +346,10 @@ export function HabitsClient({
 
   function handleAddCustomKbbi(e: React.FormEvent) {
     e.preventDefault();
+    if (isGuest) {
+      pushToast(GUEST_READONLY_MESSAGE, "info");
+      return;
+    }
     const baku = customBaku.trim();
     const tidakBaku = customTidakBaku.trim();
     const arti = customArti.trim() || "Kata baku catatan pribadi";
@@ -402,6 +421,10 @@ export function HabitsClient({
   }
 
   async function handleAddVocab(wordText: string, meaningText: string) {
+    if (isGuest) {
+      pushToast(GUEST_READONLY_MESSAGE, "info");
+      return;
+    }
     const w = wordText.trim();
     const m = meaningText.trim();
     if (!w || !m) {
@@ -446,6 +469,10 @@ export function HabitsClient({
   }
 
   async function handleToggleHafal(row: UserVocabularyRow) {
+    if (isGuest) {
+      pushToast(GUEST_READONLY_MESSAGE, "info");
+      return;
+    }
     const nextVal = !row.mastered;
     setVocab((prev) =>
       prev.map((v) => (v.id === row.id ? { ...v, mastered: nextVal } : v))
@@ -461,6 +488,10 @@ export function HabitsClient({
   }
 
   async function handleDeleteVocab(id: string) {
+    if (isGuest) {
+      pushToast(GUEST_READONLY_MESSAGE, "info");
+      return;
+    }
     setVocab((prev) => prev.filter((v) => v.id !== id));
     if (dbReady && !id.startsWith("local-")) {
       const supabase = createSupabaseBrowserClient();

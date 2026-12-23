@@ -35,6 +35,7 @@ import {
   computeProgressPct,
   useUtbkTrackerStore,
 } from "@/lib/useUtbkTrackerStore";
+import { GUEST_READONLY_MESSAGE, isGuestUserId } from "@/lib/guest";
 import {
   PixelBadge,
   PixelButton,
@@ -51,8 +52,16 @@ export function AnalitikClient({
   profileTargetDate?: string | null;
 }) {
   const { pushToast } = useToast();
-  const { state, hydrated, analytics, addTryoutLog, deleteTryoutLog } =
-    useUtbkTrackerStore(userId, profileTargetDate);
+  const isGuest = isGuestUserId(userId);
+  const rawStore = useUtbkTrackerStore(userId, profileTargetDate);
+  const { state, hydrated, analytics, addTryoutLog } = rawStore;
+  const deleteTryoutLog: typeof rawStore.deleteTryoutLog = (logId) => {
+    if (isGuest) {
+      pushToast(GUEST_READONLY_MESSAGE, "info");
+      return;
+    }
+    rawStore.deleteTryoutLog(logId);
+  };
   const [routeViews, setRouteViews] = useState<Record<string, number>>({});
 
   useEffect(() => {
@@ -114,6 +123,10 @@ export function AnalitikClient({
 
   function handleSubmitLog(e: React.FormEvent) {
     e.preventDefault();
+    if (isGuest) {
+      pushToast(GUEST_READONLY_MESSAGE, "info");
+      return;
+    }
     const safeTotal = Math.max(1, Number(total) || 1);
     const safeBenar = Math.min(safeTotal, Math.max(0, Number(benar) || 0));
     const safeWaktu = Math.max(1, Number(waktuMenit) || 1);

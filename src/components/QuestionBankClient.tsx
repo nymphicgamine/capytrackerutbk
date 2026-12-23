@@ -3,6 +3,11 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import {
+  GUEST_READONLY_MESSAGE,
+  buildGuestQuestionSources,
+  isGuestUserId,
+} from "@/lib/guest";
 import { awardUserRewards } from "@/lib/progression";
 import { computeUtbkScore, SUBTEST_REGIONS, type SubtestCode } from "@/lib/utbk-data";
 import {
@@ -58,6 +63,7 @@ export function QuestionBankClient({
 }) {
   const router = useRouter();
   const { pushToast } = useToast();
+  const isGuest = isGuestUserId(userId);
 
   // View A: gallery | View B: create | View C: studio
   const [view, setView] = useState<"gallery" | "create" | "studio">("gallery");
@@ -130,6 +136,11 @@ export function QuestionBankClient({
     setPracticeIdx(0);
     setPracticePicked({});
     setPracticeChecked({});
+    if (isGuest) {
+      const guestMap = buildGuestQuestionSources().questionsBySourceId;
+      setQuestions(guestMap[source.id] ?? []);
+      return;
+    }
     setLoadingQuestions(true);
 
     try {
@@ -181,6 +192,10 @@ export function QuestionBankClient({
     source: QuestionSourceRow,
     fileForMultimodal?: File | null
   ): Promise<GeneratedQuestionRow[]> {
+    if (isGuest) {
+      pushToast(GUEST_READONLY_MESSAGE, "info");
+      return [];
+    }
     setGenError(null);
     let imageBase64: string | undefined;
     let imageMimeType: string | undefined;
@@ -319,6 +334,10 @@ export function QuestionBankClient({
 
   async function handleCreateSource(e: React.FormEvent) {
     e.preventDefault();
+    if (isGuest) {
+      pushToast(GUEST_READONLY_MESSAGE, "info");
+      return;
+    }
     if (!schemaReady) {
       pushToast(
         "Run supabase/phase2_complete_migration.sql in Supabase SQL Editor first.",
@@ -387,6 +406,10 @@ export function QuestionBankClient({
   }
 
   async function handleDeleteSource(sourceId: string) {
+    if (isGuest) {
+      pushToast(GUEST_READONLY_MESSAGE, "info");
+      return;
+    }
     setDeletingId(sourceId);
     try {
       const supabase = createSupabaseBrowserClient();
@@ -413,6 +436,10 @@ export function QuestionBankClient({
 
   async function handleAddManualQuestion(e: React.FormEvent) {
     e.preventDefault();
+    if (isGuest) {
+      pushToast(GUEST_READONLY_MESSAGE, "info");
+      return;
+    }
     if (!activeSource) return;
     const cleanPrompt = manualPrompt.trim();
     const cleanOpts = manualOptions.map((o) => o.trim());
@@ -493,6 +520,15 @@ export function QuestionBankClient({
       setCbtResult({ correct, total, score, durationSecs });
       setCbtPhase("result");
 
+      if (isGuest) {
+        pushToast(
+          `Preview CBT selesai! Skor ${score}/1000. Masuk akun untuk menyimpan riwayat & klaim XP/Koin.`,
+          "info"
+        );
+        setSubmittingCbt(false);
+        return;
+      }
+
       try {
         const supabase = createSupabaseBrowserClient();
         await supabase
@@ -550,6 +586,7 @@ export function QuestionBankClient({
       cbtAnswers,
       cbtTotalSecs,
       cbtRemainingSecs,
+      isGuest,
       userId,
       pushToast,
       router,

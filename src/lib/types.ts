@@ -193,6 +193,7 @@ export interface ExamAttemptRow {
 export interface BurrowData {
   email: string;
   isAdmin?: boolean;
+  isGuest?: boolean;
   profile: Profile;
   progression: UserProgression;
   capybara: CapybaraState;
@@ -287,12 +288,12 @@ export const NAV_DESTINATIONS: NavDestination[] = [
   },
   {
     href: "/feynman-tutor",
-    label: "Tutor AI Feynman",
-    shortLabel: "Tutor AI",
+    label: "Learn with Mapu",
+    shortLabel: "Mapu",
     badge: "READY",
-    phaseNote: "Fase 3 — Aktif",
+    phaseNote: "Fase 5 — Aktif",
     icon: "mic",
-    description: "Jelaskan konsep UTBK ke Prof. Capy dengan teks/suara dan skor 1–5 Bintang.",
+    description: "Jelaskan konsep UTBK ke Mapu lewat teks atau suara realtime dengan evaluasi rubrik akurat.",
   },
   {
     href: "/capybara-shop",

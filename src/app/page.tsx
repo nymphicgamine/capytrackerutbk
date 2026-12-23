@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { requireAuthenticatedBurrow } from "@/lib/require-burrow";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { buildGuestCabinMessages } from "@/lib/guest";
 import { AppShell } from "@/components/AppShell";
 import { BurrowRoom } from "@/components/BurrowRoom";
 import type {
@@ -32,7 +33,13 @@ export default async function BurrowHomePage({
   let todayHabitsDone = 0;
   let todayStudyMinutes = 0;
 
-  try {
+  if (data.isGuest) {
+    chatSchemaReady = true;
+    initialCabinMessages = buildGuestCabinMessages();
+    todayHabitsDone = 2;
+    todayStudyMinutes = 35;
+  } else {
+    try {
     const supabase = await createSupabaseServerClient();
     const todayIso = getTodayIsoLocal();
     const cabinCutoffIso = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
@@ -87,8 +94,9 @@ export default async function BurrowHomePage({
       todayHabitsDone = countHabitCompletions(habitRes.data);
       todayStudyMinutes = habitRes.data.study_minutes ?? 0;
     }
-  } catch {
-    // Graceful fallback before phase2_complete_migration.sql is applied
+    } catch {
+      // Graceful fallback before phase2_complete_migration.sql is applied
+    }
   }
 
   return (

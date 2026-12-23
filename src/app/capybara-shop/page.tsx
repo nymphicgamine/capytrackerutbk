@@ -23,6 +23,23 @@ const buildDefaultPlants = (): GardenPlant[] => {
 
 export default async function CapybaraShopPage() {
   const data = await requireAuthenticatedBurrow();
+
+  if (data.isGuest) {
+    return (
+      <AppShell data={data}>
+        <CapybaraShopClient
+          data={data}
+          initialFur="classic_chestnut"
+          initialOutfit="scarf"
+          initialUnlocked={["fur:classic_chestnut", "acc:yuzu", "outfit:scarf"]}
+          initialPlants={buildDefaultPlants()}
+          completedHabitsTotal={7}
+          schemaReady={true}
+        />
+      </AppShell>
+    );
+  }
+
   const supabase = await createSupabaseServerClient();
 
   const [extRes, habitRes] = await Promise.all([

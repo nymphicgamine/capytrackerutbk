@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { GUEST_READONLY_MESSAGE, isGuestUserId } from "@/lib/guest";
 import type { AcceptedFriend, OnlineFriendPresence } from "@/lib/types";
 import { PixelButton, useToast } from "./ui/PixelUI";
 import { PixelIcon } from "./ui/PixelIcons";
@@ -39,10 +40,15 @@ export function FriendsPopover({
   const [togglingInvisible, setTogglingInvisible] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const containerRef = useRef<HTMLDivElement>(null);
+  const isGuest = isGuestUserId(userId);
 
   const onlineIds = new Set(onlineFriends.map((f) => f.userId));
 
   async function handleToggleInvisible() {
+    if (isGuest) {
+      pushToast(GUEST_READONLY_MESSAGE, "info");
+      return;
+    }
     const nextValue = !isInvisible;
     onToggleInvisible(nextValue);
     pushToast(
@@ -93,6 +99,10 @@ export function FriendsPopover({
   }, [open]);
 
   async function handleCopyCode() {
+    if (isGuest) {
+      pushToast(GUEST_READONLY_MESSAGE, "info");
+      return;
+    }
     if (!friendCode) return;
     try {
       await navigator.clipboard.writeText(friendCode);
@@ -119,6 +129,10 @@ export function FriendsPopover({
 
   async function handleAddFriend(e: React.FormEvent) {
     e.preventDefault();
+    if (isGuest) {
+      pushToast(GUEST_READONLY_MESSAGE, "info");
+      return;
+    }
     setErrorMsg("");
 
     const cleanCode = inputCode.trim().toUpperCase();

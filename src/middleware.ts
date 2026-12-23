@@ -1,13 +1,18 @@
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
-import { decideAuthRoute, getSupabaseEnv } from "@/lib/supabase/env";
+import {
+  GUEST_COOKIE_NAME,
+  decideAuthRoute,
+  getSupabaseEnv,
+} from "@/lib/supabase/env";
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
   const { url, anonKey, configured } = getSupabaseEnv();
+  const isGuest = request.cookies.get(GUEST_COOKIE_NAME)?.value === "1";
 
   if (!configured) {
-    const decision = decideAuthRoute(pathname, false, false);
+    const decision = decideAuthRoute(pathname, false, false, isGuest);
     if (decision.action === "redirect") {
       const redirectUrl = request.nextUrl.clone();
       redirectUrl.pathname = decision.pathname;
@@ -48,7 +53,12 @@ export async function middleware(request: NextRequest) {
     data: { session },
   } = await supabase.auth.getSession();
 
-  const decision = decideAuthRoute(pathname, true, Boolean(session?.user));
+  const decision = decideAuthRoute(
+    pathname,
+    true,
+    Boolean(session?.user),
+    isGuest
+  );
   if (decision.action === "redirect") {
     const redirectUrl = request.nextUrl.clone();
     redirectUrl.pathname = decision.pathname;

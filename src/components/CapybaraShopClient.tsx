@@ -14,6 +14,7 @@ import {
   Sprout,
 } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { GUEST_READONLY_MESSAGE, isGuestUserId } from "@/lib/guest";
 import {
   BLIND_BOX_TIERS,
   CAPY_COSMETICS,
@@ -131,6 +132,7 @@ export function CapybaraShopClient({
   const { pushToast } = useToast();
   const { prefs } = useComfortPrefs();
   const userId = data.profile.id;
+  const isGuest = Boolean(data.isGuest) || isGuestUserId(userId);
 
   const [coins, setCoins] = useState(data.progression.coins);
   const [capyName, setCapyName] = useState(data.capybara.capybara_name);
@@ -188,6 +190,10 @@ export function CapybaraShopClient({
 
   async function handleRename(e: React.FormEvent) {
     e.preventDefault();
+    if (isGuest) {
+      pushToast(GUEST_READONLY_MESSAGE, "info");
+      return;
+    }
     const cleaned = nameInput.trim().slice(0, 24);
     if (!cleaned) {
       pushToast("Nama Capybara tidak boleh kosong.", "info");
@@ -213,6 +219,10 @@ export function CapybaraShopClient({
   }
 
   async function handleBuyOrEquip(item: CapyCosmeticItem) {
+    if (isGuest) {
+      pushToast(GUEST_READONLY_MESSAGE, "info");
+      return;
+    }
     // 1. Direct purchase if locked
     if (!unlockedSet.has(item.id)) {
       if (buyingId) return;
@@ -302,6 +312,10 @@ export function CapybaraShopClient({
   }
 
   async function handleOpenBlindBox(tier: BlindBoxTier) {
+    if (isGuest) {
+      pushToast(GUEST_READONLY_MESSAGE, "info");
+      return;
+    }
     if (shakingTier) return;
     // Without the Phase 3 columns the unlocked item would vanish on refresh after coins are spent.
     if (!dbReady) {
@@ -379,6 +393,10 @@ export function CapybaraShopClient({
   }
 
   async function handlePlantSeed() {
+    if (isGuest) {
+      pushToast(GUEST_READONLY_MESSAGE, "info");
+      return;
+    }
     if (plants.length >= 6) {
       pushToast("Kebun sudah penuh (maksimal 6 pot tanaman).", "info");
       return;

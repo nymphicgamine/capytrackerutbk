@@ -18,6 +18,7 @@ import {
   Zap,
 } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { GUEST_READONLY_MESSAGE, isGuestUserId } from "@/lib/guest";
 import { CURRICULUM_PLAYLISTS, type PlaylistId } from "@/lib/curriculum-153";
 import {
   UTBK_2026_SUBMATERI,
@@ -78,6 +79,7 @@ export function StudyPlannerClient({
   profileTargetDate?: string | null;
 }) {
   const { pushToast } = useToast();
+  const isGuest = isGuestUserId(userId);
   const storageKey = `capytracker_weekly_plan_v1:${userId || "guest"}`;
   const mondayBase = useMemo(() => getMondayOfCurrentWeek(), []);
   const todayIso = useMemo(() => toLocalIso(new Date()), []);
@@ -102,6 +104,7 @@ export function StudyPlannerClient({
 
   // Hydrate from localStorage then Supabase study_plans
   useEffect(() => {
+    if (isGuest) return;
     let loadedLocal = false;
     try {
       const raw = window.localStorage.getItem(storageKey);
@@ -160,13 +163,20 @@ export function StudyPlannerClient({
     return () => {
       cancelled = true;
     };
-  }, [storageKey, userId]);
+  }, [isGuest, storageKey, userId]);
+
+  function guardGuest(): boolean {
+    if (!isGuest) return false;
+    pushToast(GUEST_READONLY_MESSAGE, "info");
+    return true;
+  }
 
   async function persistWeeklyPlan(
     nextConfig: PlannerConfig,
     nextSessions: PlannedSession[],
     nextRechargeDates: string[] = rechargeDates
   ) {
+    if (isGuest) return;
     try {
       window.localStorage.setItem(
         storageKey,
@@ -209,6 +219,7 @@ export function StudyPlannerClient({
   }
 
   function handleGenerateSchedule() {
+    if (guardGuest()) return;
     const completed = sessions.filter((s) => s.completed);
     const fresh = generateSevenDayPlan(config, {}, mondayBase);
     const existingKeys = new Set(
@@ -225,6 +236,7 @@ export function StudyPlannerClient({
   }
 
   function handleToggleSession(sessionId: string) {
+    if (guardGuest()) return;
     const next = sessions.map((s) =>
       s.id === sessionId ? { ...s, completed: !s.completed } : s
     );
@@ -251,6 +263,7 @@ export function StudyPlannerClient({
   }
 
   function handleMarkRechargeDay(dateIso: string, dayLabel: DayName) {
+    if (guardGuest()) return;
     const res = shiftDayToRecharge(
       sessions,
       dateIso,
@@ -277,6 +290,7 @@ export function StudyPlannerClient({
   }
 
   function handleSkipAndPullNext(dateIso: string, dayLabel: DayName) {
+    if (guardGuest()) return;
     const nextRecharge = rechargeDates.filter((d) => d !== dateIso);
     const res = skipSessionAndPullNext(sessions, dateIso, dayBuckets, config, {});
     setSessions(res.nextSessions);
@@ -291,6 +305,7 @@ export function StudyPlannerClient({
   }
 
   function handleLightMode15m(dateIso: string, dayLabel: DayName) {
+    if (guardGuest()) return;
     const res = makeDayLight15m(sessions, dateIso, dayBuckets, config);
     setSessions(res.nextSessions);
     void persistWeeklyPlan(config, res.nextSessions, rechargeDates);
@@ -301,6 +316,7 @@ export function StudyPlannerClient({
   }
 
   function handleBoostPlusOne(dateIso: string, dayLabel: DayName) {
+    if (guardGuest()) return;
     const nextRecharge = rechargeDates.filter((d) => d !== dateIso);
     const res = pullExtraTopicToDay(sessions, dateIso, dayBuckets, config, {});
     setSessions(res.nextSessions);
@@ -313,6 +329,7 @@ export function StudyPlannerClient({
   }
 
   function handleReactivateDay(dateIso: string, dayLabel: DayName) {
+    if (guardGuest()) return;
     const nextRecharge = rechargeDates.filter((d) => d !== dateIso);
     setRechargeDates(nextRecharge);
     void persistWeeklyPlan(config, sessions, nextRecharge);
@@ -323,6 +340,7 @@ export function StudyPlannerClient({
   }
 
   function openSwapModal(dateIso: string) {
+    if (guardGuest()) return;
     const daySessions = sessions.filter((s) => s.dateIso === dateIso);
     const firstOpen = daySessions.find((s) => !s.completed) ?? daySessions[0];
     setSwapTargetDate(dateIso);
@@ -391,6 +409,7 @@ export function StudyPlannerClient({
 
   async function handleQuickAdjust(e: React.FormEvent) {
     e.preventDefault();
+    if (guardGuest()) return;
     const text = feedbackText.trim();
     if (!text) return;
 

@@ -1,5 +1,6 @@
 import { requireAuthenticatedBurrow } from "@/lib/require-burrow";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { buildGuestQuestionSources } from "@/lib/guest";
 import { AppShell } from "@/components/AppShell";
 import { QuestionBankClient } from "@/components/QuestionBankClient";
 import type { QuestionSourceRow } from "@/lib/types";
@@ -8,6 +9,20 @@ export const dynamic = "force-dynamic";
 
 export default async function QuestionBankPage() {
   const data = await requireAuthenticatedBurrow();
+
+  if (data.isGuest) {
+    const guestBank = buildGuestQuestionSources();
+    return (
+      <AppShell data={data}>
+        <QuestionBankClient
+          userId={data.profile.id}
+          initialSources={guestBank.sources}
+          schemaReady={true}
+        />
+      </AppShell>
+    );
+  }
+
   const supabase = await createSupabaseServerClient();
 
   const { data: rows, error } = await supabase

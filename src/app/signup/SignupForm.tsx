@@ -4,7 +4,9 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { enterGuestModeClient, exitGuestModeClient } from "@/lib/guest";
 import { normalizeUsername, validateUsername } from "@/lib/username";
+import { PixelIcon } from "@/components/ui/PixelIcons";
 import { PixelButton, useToast } from "@/components/ui/PixelUI";
 
 export function SignupForm({
@@ -74,6 +76,7 @@ export function SignupForm({
       }
 
       if (data.session) {
+        exitGuestModeClient();
         pushToast("Burrow created! Starting fresh at Level 1.", "success");
         router.push("/onboarding");
         router.refresh();
@@ -214,7 +217,25 @@ export function SignupForm({
         DIG MY NEW BURROW
       </PixelButton>
 
-      <p className="pt-2 text-center text-xs text-[#6e4e37]">
+      <div className="border-t-2 border-[#eadcc2] pt-3">
+        <PixelButton
+          type="button"
+          variant="secondary"
+          size="sm"
+          onClick={() => {
+            enterGuestModeClient();
+            pushToast("Masuk Mode Tamu (Read-Only).", "info");
+            router.push("/");
+            router.refresh();
+          }}
+          className="w-full"
+        >
+          <PixelIcon name="burrow" className="h-3.5 w-3.5" />
+          <span>COBA MODE TAMU DULU (READ-ONLY)</span>
+        </PixelButton>
+      </div>
+
+      <p className="pt-1 text-center text-xs text-[#6e4e37]">
         Already have a Burrow?{" "}
         <Link
           href="/login"

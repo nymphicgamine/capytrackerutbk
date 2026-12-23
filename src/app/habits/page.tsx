@@ -1,5 +1,6 @@
 import { requireAuthenticatedBurrow } from "@/lib/require-burrow";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { buildGuestHabitData } from "@/lib/guest";
 import { AppShell } from "@/components/AppShell";
 import { HabitsClient } from "@/components/HabitsClient";
 import type { DailyHabitLogRow, UserVocabularyRow } from "@/lib/phase3-data";
@@ -9,6 +10,31 @@ export const dynamic = "force-dynamic";
 
 export default async function HabitsPage() {
   const data = await requireAuthenticatedBurrow();
+
+  if (data.isGuest) {
+    const guestHabits = buildGuestHabitData();
+    const guestStats: SubtestShareStat[] = [
+      { code: "PU", pct: 76 },
+      { code: "PPU", pct: 68 },
+      { code: "PBM", pct: 72 },
+      { code: "PK", pct: 64 },
+      { code: "LBI", pct: 78 },
+      { code: "LBE", pct: 80 },
+      { code: "PM", pct: 62 },
+    ];
+    return (
+      <AppShell data={data}>
+        <HabitsClient
+          data={data}
+          initialLogs={guestHabits.logs}
+          initialVocab={guestHabits.vocab}
+          schemaReady={true}
+          subtestStats={guestStats}
+        />
+      </AppShell>
+    );
+  }
+
   const supabase = await createSupabaseServerClient();
 
   const thirtyDaysAgo = new Date();

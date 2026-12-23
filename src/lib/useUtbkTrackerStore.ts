@@ -269,15 +269,59 @@ export function useUtbkTrackerStore(
   userId: string,
   profileTargetDate?: string | null
 ) {
+  const isGuest = !userId || userId === "guest";
   const storageKey = `capytracker_utbk2026_v1:${userId || "guest"}`;
-  const [state, setState] = useState<UtbkTrackerState>(() =>
-    buildDefaultTrackerState(profileTargetDate)
-  );
+  const [state, setState] = useState<UtbkTrackerState>(() => {
+    const base = buildDefaultTrackerState(profileTargetDate);
+    if (!isGuest) return base;
+    return {
+      ...base,
+      tryoutLogs: [
+        {
+          id: "guest-to-1",
+          tanggal: "2026-12-08",
+          subtes: "PU",
+          benar: 21,
+          total: 30,
+          waktuMenit: 28,
+          kategoriSalah: "Konsep",
+          skorPersen: 70,
+          skorUtbk: 700,
+        },
+        {
+          id: "guest-to-2",
+          tanggal: "2026-12-15",
+          subtes: "LBE",
+          benar: 16,
+          total: 20,
+          waktuMenit: 27,
+          kategoriSalah: "Waktu",
+          skorPersen: 80,
+          skorUtbk: 800,
+        },
+        {
+          id: "guest-to-3",
+          tanggal: "2026-12-20",
+          subtes: "PU",
+          benar: 24,
+          total: 30,
+          waktuMenit: 29,
+          kategoriSalah: "Hitung",
+          skorPersen: 80,
+          skorUtbk: 800,
+        },
+      ],
+    };
+  });
   const [hydrated, setHydrated] = useState(false);
   const syncTimerRef = useRef<number | null>(null);
 
   // Hydrate from localStorage first, then merge remote Supabase study_plans.config.utbk2026 if available
   useEffect(() => {
+    if (isGuest) {
+      setHydrated(true);
+      return;
+    }
     let localLoaded: UtbkTrackerState | null = null;
     try {
       const raw = window.localStorage.getItem(storageKey);
@@ -411,6 +455,7 @@ export function useUtbkTrackerStore(
       updater: (prev: UtbkTrackerState) => UtbkTrackerState,
       changedTargetDate?: string
     ) => {
+      if (isGuest) return;
       const next = updater(stateRef.current);
       stateRef.current = next;
       setState(next);
@@ -422,7 +467,7 @@ export function useUtbkTrackerStore(
       window.dispatchEvent(new CustomEvent(SYNC_EVENT, { detail: next }));
       persistRemote(next, changedTargetDate);
     },
-    [storageKey, persistRemote]
+    [isGuest, storageKey, persistRemote]
   );
 
   const updateSubmateri = useCallback(

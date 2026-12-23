@@ -13,6 +13,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { GUEST_READONLY_MESSAGE, isGuestUserId } from "@/lib/guest";
 import { ALL_SUBMATERI } from "@/lib/curriculum-153";
 import { awardUserRewards } from "@/lib/progression";
 import { playSfx } from "@/lib/sfx";
@@ -110,6 +111,7 @@ export function BurrowChatPanel({
   onCabinReactionUpdated,
 }: BurrowChatPanelProps) {
   const { pushToast } = useToast();
+  const isGuest = isGuestUserId(userId);
   const [activeTab, setActiveTab] = useState<"cabin" | "dm" | "favorites">("cabin");
   const [selectedFriendId, setSelectedFriendId] = useState<string>(
     friends[0]?.friend_id ?? ""
@@ -148,6 +150,10 @@ export function BurrowChatPanel({
   }, [favStorageKey]);
 
   function toggleFavoriteMessage(msg: ChatMessageRow) {
+    if (isGuest) {
+      pushToast(GUEST_READONLY_MESSAGE, "info");
+      return;
+    }
     playSfx("click");
     setFavoriteMessages((prev) => {
       const next = { ...prev };
@@ -168,6 +174,10 @@ export function BurrowChatPanel({
   }
 
   async function handleToggleReaction(msg: ChatMessageRow, code: ReactionCode) {
+    if (isGuest) {
+      pushToast(GUEST_READONLY_MESSAGE, "info");
+      return;
+    }
     playSfx("click");
     setReactPickerMsgId(null);
 
@@ -206,6 +216,10 @@ export function BurrowChatPanel({
   }
 
   async function handleDeleteMessage(msg: ChatMessageRow) {
+    if (isGuest) {
+      pushToast(GUEST_READONLY_MESSAGE, "info");
+      return;
+    }
     const canDelete = msg.sender_id === userId || (activeTab === "cabin" && isAdmin);
     if (!canDelete) return;
 
@@ -349,6 +363,10 @@ export function BurrowChatPanel({
 
   async function handleSend(e: React.FormEvent) {
     e.preventDefault();
+    if (isGuest) {
+      pushToast(GUEST_READONLY_MESSAGE, "info");
+      return;
+    }
     const cleanText = text.trim().slice(0, 280);
     if (!cleanText && !pendingAttachment) return;
     if (activeTab === "cabin" && isInvisible) return;
@@ -448,6 +466,10 @@ export function BurrowChatPanel({
     attachment: ChatMaterialAttachment,
     fromName: string
   ) {
+    if (isGuest) {
+      pushToast(GUEST_READONLY_MESSAGE, "info");
+      return;
+    }
     setSavingCardId(msgId);
     try {
       const supabase = createSupabaseBrowserClient();

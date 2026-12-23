@@ -6,6 +6,11 @@ import { useRouter } from "next/navigation";
 import { ShieldCheck } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import {
+  GUEST_READONLY_MESSAGE,
+  exitGuestModeClient,
+  isGuestUserId,
+} from "@/lib/guest";
+import {
   deriveFallbackUsername,
   getUsernameCooldownStatus,
   normalizeUsername,
@@ -39,6 +44,7 @@ export function SettingsForm({ data }: { data: BurrowData }) {
   const { wallpaper, setWallpaper } = useThemeMode();
   const { prefs, updateComfort } = useComfortPrefs();
   const { profile, capybara, email } = data;
+  const isGuest = Boolean(data.isGuest) || isGuestUserId(profile.id);
   const { loadout: capyLoadout } = useCapybaraLoadout(profile.id, {
     fur: capybara.equipped_fur ?? undefined,
     head: capybara.equipped_accessory ?? "yuzu",
@@ -92,6 +98,10 @@ export function SettingsForm({ data }: { data: BurrowData }) {
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
+    if (isGuest) {
+      pushToast(GUEST_READONLY_MESSAGE, "info");
+      return;
+    }
     const normalizedInput = normalizeUsername(username);
     const usernameChanged = normalizedInput !== initialUsername || !profile.username;
 
@@ -175,6 +185,10 @@ export function SettingsForm({ data }: { data: BurrowData }) {
   }
 
   async function handleExportMyData() {
+    if (isGuest) {
+      pushToast(GUEST_READONLY_MESSAGE, "info");
+      return;
+    }
     setExportingData(true);
     try {
       const res = await fetch("/api/account/data");
@@ -205,6 +219,10 @@ export function SettingsForm({ data }: { data: BurrowData }) {
   }
 
   async function handleDeleteMyData() {
+    if (isGuest) {
+      pushToast(GUEST_READONLY_MESSAGE, "info");
+      return;
+    }
     if (deleteConfirmText.trim() !== "HAPUS DATA SAYA") {
       pushToast('Ketik persis "HAPUS DATA SAYA" untuk melanjutkan.', "info");
       return;
@@ -562,34 +580,73 @@ export function SettingsForm({ data }: { data: BurrowData }) {
       </PixelCard>
 
       <PixelCard title="ACCOUNT & SESSION">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="text-xs sm:text-sm">
-            <p className="font-semibold text-[#6e4e37]">Signed in as</p>
-            <p className="font-bold text-[#2a1810]">
-              @{resolveProfileUsername(profile)} • {email || profile.id}
-            </p>
+        {isGuest ? (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="text-xs sm:text-sm space-y-1">
+              <p className="font-semibold text-[#6e4e37]">Status Sesi</p>
+              <p className="font-bold text-[#2a1810]">
+                Mode Tamu (Read-Only) — Progres tidak disimpan ke server
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <PixelButton
+                type="button"
+                variant="moss"
+                onClick={() => {
+                  exitGuestModeClient();
+                  router.push("/signup");
+                  router.refresh();
+                }}
+              >
+                DAFTAR AKUN GRATIS
+              </PixelButton>
+              <PixelButton
+                type="button"
+                variant="primary"
+                onClick={() => {
+                  exitGuestModeClient();
+                  router.push("/login");
+                  router.refresh();
+                }}
+              >
+                MASUK AKUN
+              </PixelButton>
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {data.isAdmin && (
-              <Link href="/admin">
-                <PixelButton type="button" variant="moss" size="sm">
-                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-                  <span>BUKA PANEL /ADMIN</span>
-                </PixelButton>
-              </Link>
-            )}
-            <PixelButton
-              type="button"
-              variant="danger"
-              onClick={() => setLogoutModalOpen(true)}
-            >
-              LOG OUT
-            </PixelButton>
+        ) : (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="text-xs sm:text-sm">
+              <p className="font-semibold text-[#6e4e37]">Signed in as</p>
+              <p className="font-bold text-[#2a1810]">
+                @{resolveProfileUsername(profile)} • {email || profile.id}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {data.isAdmin && (
+                <Link href="/admin">
+                  <PixelButton type="button" variant="moss" size="sm">
+                    <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                    <span>BUKA PANEL /ADMIN</span>
+                  </PixelButton>
+                </Link>
+              )}
+              <PixelButton
+                type="button"
+                variant="danger"
+                onClick={() => setLogoutModalOpen(true)}
+              >
+                LOG OUT
+              </PixelButton>
+            </div>
           </div>
-        </div>
+        )}
       </PixelCard>
 
-      <FeedbackModal open={feedbackOpen} onClose={() => setFeedbackOpen(false)} />
+      <FeedbackModal
+        open={feedbackOpen}
+        onClose={() => setFeedbackOpen(false)}
+        isGuest={isGuest}
+      />
 
       <PixelModal
         open={deleteModalOpen}

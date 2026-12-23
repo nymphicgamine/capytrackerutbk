@@ -31,10 +31,13 @@ export interface GardenPlant {
   plantedDate: string;
 }
 
+import type { MapuEvaluation } from "./mapu-grading";
+
 export interface FeynmanMessage {
   role: "user" | "assistant";
   content: string;
   stars?: number | null;
+  evaluation?: MapuEvaluation | null;
   createdAt: string;
 }
 

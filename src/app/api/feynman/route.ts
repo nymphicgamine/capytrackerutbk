@@ -1,7 +1,14 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
-import { callGemini, geminiErrorMessage, getGeminiKey } from "@/lib/gemini";
+import { callGemini, getGeminiKey } from "@/lib/gemini";
+import { UTBK_2026_SUBMATERI } from "@/data/utbk2026Data";
+import {
+  buildFallbackMapuGrading,
+  getFallbackQuestion,
+  normalizeMapuEvaluation,
+  scoreToStars,
+} from "@/lib/mapu-grading";
 
 export const maxDuration = 60;
 
@@ -25,50 +32,28 @@ function buildFallbackMicroSteps(topic: string, topicGroup?: string): string[] {
   return [
     `5 Menit 1 — Peta Konsep: Baca ringkasan definisi inti & 2 contoh paling dasar dari ${ctx}.`,
     `5 Menit 2 — Latihan Ringan: Kerjakan 2 soal tingkat mudah tanpa timer sambil catat pola atau jebakan utamanya.`,
-    `5 Menit 3 — Cek Paham: Tutup catatan lalu jelaskan 1 kalimat inti ${topic} ke dirimu sendiri atau Prof. Capy.`,
+    `5 Menit 3 — Cek Paham: Tutup catatan lalu jelaskan 1 kalimat inti ${topic} ke dirimu sendiri atau Mapu.`,
   ];
 }
 
-const SOCRATIC_PROMPTS: Record<string, string> = {
-  PU: "Coba beri 1 contoh premis atau pola angka singkat agar terlihat apakah penarikan kesimpulannya masih sah.",
-  PPU: "Bisakah kamu sebutkan 1 contoh kalimat nyata yang memakai makna kata atau pola frasa tersebut?",
-  PBM: "Aturan EYD V atau tanda baca apa yang paling sering bikin siswa terpeleset di bagian ini?",
-  PK: "Kalau nilai variabelnya diubah menjadi negatif atau nol, apakah hubungan aljabar yang kamu jelaskan masih berlaku?",
-  LBI: "Bagaimana caramu membedakan mana fakta teks dan mana opini penulis pada paragraf tentang topik ini?",
-  LBE: "In one short sentence, how would you spot the author's tone or main clue for this concept in a reading passage?",
-  PM: "Langkah pertama apa yang kamu lakukan untuk mengubah cerita soal topik ini menjadi model matematika?",
-};
-
-function buildFallbackFeynmanReply(
-  subtestCode: string,
-  topic: string,
-  explanation: string,
-  historyCount: number
-): { reply: string; stars: number; summaryFeedback: string } {
-  const lower = explanation.toLowerCase();
-  const hasReasoning =
-    /(karena|sebab|artinya|contoh|misal|jadi|sehingga|rumus|prinsip|because|therefore|since|example)/.test(
-      lower
+function findCurriculumContext(topic: string, subtestCode: string): string {
+  const q = topic.trim().toLowerCase();
+  if (!q) return "";
+  const match =
+    UTBK_2026_SUBMATERI.find(
+      (item) =>
+        item.title.toLowerCase() === q ||
+        (item.subtests.includes(subtestCode as never) &&
+          (item.title.toLowerCase().includes(q) || q.includes(item.title.toLowerCase())))
+    ) ??
+    UTBK_2026_SUBMATERI.find(
+      (item) =>
+        item.title.toLowerCase().includes(q) ||
+        item.topicGroup.toLowerCase().includes(q)
     );
-  const len = explanation.trim().length;
-  let stars = 3;
-  if (len < 45) stars = 2;
-  else if (len >= 130 && hasReasoning) stars = historyCount >= 2 ? 5 : 4;
-  else if (hasReasoning || len >= 95) stars = 4;
 
-  const opener =
-    stars >= 4
-      ? `Mantap! Penjelasanmu tentang "${topic}" (${subtestCode}) sudah runtut dan menangkap inti konsepnya.`
-      : stars === 3
-        ? `Awal yang bagus untuk "${topic}" (${subtestCode})! Inti gagasannya sudah mulai terlihat.`
-        : `Terima kasih sudah mencoba menjelaskan "${topic}" (${subtestCode}). Supaya makin tajam, coba tambahkan alasan atau 1 contoh konkret ya!`;
-
-  const followUp = SOCRATIC_PROMPTS[subtestCode] ?? SOCRATIC_PROMPTS.PU;
-  return {
-    reply: `${opener}\n\nPertanyaan Prof. Capy: ${followUp}`,
-    stars,
-    summaryFeedback: `Pemahaman "${topic}" (${subtestCode}) dinilai ${stars}/5 Bintang (mode respons cepat Prof. Capy).`,
-  };
+  if (!match) return "";
+  return `Konteks kurikulum resmi UTBK 2027: ${match.sectionTitle} -> Kelompok "${match.topicGroup}" -> Submateri "${match.title}" (Prioritas ${match.priority}, Subtes ${match.subtests.join("/")}).`;
 }
 
 function fail(error: string, status: number) {
@@ -91,6 +76,7 @@ export async function POST(request: NextRequest) {
     topic?: string;
     topicGroup?: string;
     explanation?: string;
+    voiceMode?: boolean;
     history?: unknown;
   } | null;
   try {
@@ -98,7 +84,6 @@ export async function POST(request: NextRequest) {
   } catch {
     return fail("Body JSON tidak valid.", 400);
   }
-  // `null`/array/primitive JSON would crash on property access below.
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return fail("Body JSON tidak valid.", 400);
   }
@@ -109,7 +94,8 @@ export async function POST(request: NextRequest) {
   const topic = String(body.topic ?? "").trim().slice(0, 140);
   const topicGroup = String(body.topicGroup ?? "").trim().slice(0, 120);
   const explanation = String(body.explanation ?? "").trim().slice(0, 4000);
-  // Validate every element: a null/odd entry used to throw outside any try/catch -> HTML 500.
+  const voiceMode = Boolean(body.voiceMode);
+
   const history: IncomingMessage[] = (Array.isArray(body.history) ? body.history : [])
     .slice(-6)
     .filter(
@@ -135,9 +121,9 @@ export async function POST(request: NextRequest) {
     if (!apiKey) return fallback();
 
     const microPrompt = [
-      "Kamu adalah Prof. Capy, asisten belajar UTBK-SNBT 2027 yang ramah dan praktis.",
+      "Kamu adalah Mapu, teman belajar UTBK-SNBT 2027 yang hangat, jelas, dan praktis.",
       `Siswa merasa bingung atau berat untuk mulai belajar submateri "${topic}"${topicGroup ? ` (kelompok: ${topicGroup})` : ""} pada subtes ${subtestCode}.`,
-      "Pecah topik ini menjadi TEPAT 3 langkah kecil berdurasi 5 menit masing-masing agar sangat mudah dimulai (low-friction).",
+      "Pecah topik ini menjadi TEPAT 3 langkah kecil berdurasi 5 menit masing-masing agar mudah dimulai.",
       "Gunakan Bahasa Indonesia yang santai, jelas, dan konkret. Jangan pakai emoji Unicode.",
       'Kembalikan STRICT JSON: { "steps": ["5 Menit 1: ...", "5 Menit 2: ...", "5 Menit 3: ..."] }',
     ].join("\n");
@@ -165,33 +151,60 @@ export async function POST(request: NextRequest) {
     return fallback();
   }
 
-  if (!topic || !explanation) return fail("Isi topik dan penjelasanmu untuk Prof. Capy.", 400);
+  if (!topic || !explanation) return fail("Isi topik dan penjelasanmu untuk Mapu.", 400);
 
-  const feynmanFallback = () => {
-    const fb = buildFallbackFeynmanReply(subtestCode, topic, explanation, history.length);
+  const mapuFallback = () => {
+    const fb = buildFallbackMapuGrading(subtestCode, topic, explanation);
     return NextResponse.json({
       ok: true,
       source: "fallback",
       reply: fb.reply,
       stars: fb.stars,
       summaryFeedback: fb.summaryFeedback,
+      evaluation: fb.evaluation,
     });
   };
-  if (!apiKey) return feynmanFallback();
+  if (!apiKey) return mapuFallback();
 
+  const curriculumContext = findCurriculumContext(topic, subtestCode);
   const transcript = history
-    .map((m) => `${m.role === "user" ? "Siswa" : "Prof. Capy"}: ${m.content}`)
+    .map((m) => `${m.role === "user" ? "Siswa" : "Mapu"}: ${m.content}`)
     .join("\n");
 
   const systemPrompt = [
-    "Kamu adalah Prof. Capy, tutor AI bergaya Socratic Feynman yang ramah, hangat, dan tajam untuk persiapan UTBK-SNBT 2027 (7 subtes, 160 soal, 195 menit).",
+    "Kamu adalah Mapu (Learn with Mapu), teman belajar AI yang hangat, jujur, ketat secara konsep, dan bergaya Socratic untuk persiapan UTBK-SNBT 2027 (7 subtes, 160 soal, 195 menit).",
     `Subtes aktif: ${subtestCode} — ${subtestLabel}.`,
-    `Topik yang sedang dijelaskan siswa: "${topic}".`,
-    "Tugasmu:",
-    "1. Evaluasi kejelasan, ketepatan konsep, dan kesederhanaan penjelasan siswa dengan skala 1 sampai 5 Bintang (1 = masih keliru/sangat kabur, 3 = cukup benar tapi ada celah, 5 = sangat jernih, akurat, dan bisa dipahami pemula).",
-    "2. Berikan pujian singkat atas bagian yang sudah benar, tunjukkan celah konsep atau miskonsepsi jika ada, lalu ajukan 1 pertanyaan Socratic lanjutan yang memancing siswa memperdalam pemahamannya.",
-    "3. Gunakan Bahasa Indonesia yang jelas dan menyemangati (untuk subtes LBE boleh menyisipkan istilah Bahasa Inggris secukupnya). Jangan gunakan emoji Unicode.",
-    '4. Kembalikan STRICT JSON dengan format tepat: { "reply": "tanggapan lengkap Prof. Capy + 1 pertanyaan lanjutan", "stars": 1|2|3|4|5, "summaryFeedback": "ringkasan 1 kalimat untuk riwayat sesi" }',
+    `Topik yang WAJIB menjadi patokan evaluasi: "${topic}".`,
+    curriculumContext || "Pastikan seluruh evaluasi berpatokan pada kebenaran konsep akademik untuk topik tersebut.",
+    "",
+    "ATURAN PENILAIAN KETAT (WAJIB DIPATUHI):",
+    "- Nilai berdasarkan KEBENARAN KONSEP & KELENGKAPAN, bukan karena bahasa siswa terdengar lancar atau percaya diri.",
+    "- DILARANG memberi pujian kosong. Jika penjelasan hanya mengulang judul topik, sangat dangkal, melenceng dari topik, atau salah konsep, wajib beri accuracy <= 10 dan overallScore < 45.",
+    "- Bagi skor menjadi 4 dimensi masing-masing 0–25 (total overallScore = jumlah 4 dimensi, 0–100):",
+    "  1. accuracy (0-25): Ketepatan fakta, definisi, rumus, atau logika konsep terhadap topik.",
+    "  2. completeness (0-25): Apakah poin/syarat kunci dari topik sudah tercakup.",
+    "  3. clarity (0-25): Kejelasan alur berpikir dan kesederhanaan bahasa.",
+    "  4. example (0-25): Kehadiran contoh konkret, penerapan, atau analogi yang tepat.",
+    "- Mapping masteryLevel: 0-39 = 'Belum Paham', 40-64 = 'Mulai Paham', 65-84 = 'Cukup Kuat', 85-100 = 'Mantap'.",
+    "- missingConcepts: array 0-3 poin singkat konsep penting yang belum disebut siswa.",
+    "- misconceptions: array 0-3 kesalahan fakta/logika spesifik yang ditemukan (kosongkan [] jika tidak ada error faktual).",
+    "- nextFollowUpQuestion: TEPAT 1 pertanyaan Socratic terarah untuk menutup celah atau menguji pemahaman lebih dalam.",
+    voiceMode
+      ? "- Karena siswa memakai MODE SUARA REALTIME, buat field `reply` ringkas (2-4 kalimat natural, enak didengar saat dibacakan TTS, tanpa markdown/bullet) yang merangkum hasil dan langsung mengakhiri dengan nextFollowUpQuestion."
+      : "- Field `reply` harus ringkas, hangat, jujur menunjukkan kekuatan + koreksi utama, lalu akhiri dengan nextFollowUpQuestion.",
+    "- Gunakan Bahasa Indonesia yang jernih (untuk LBE boleh selipkan istilah/kalimat Inggris secukupnya). Jangan gunakan emoji Unicode.",
+    "",
+    'Kembalikan STRICT JSON dengan struktur tepat:',
+    '{',
+    '  "reply": "tanggapan natural Mapu",',
+    '  "summaryFeedback": "ringkasan 1 kalimat objektif untuk riwayat",',
+    '  "overallScore": 0,',
+    '  "masteryLevel": "Belum Paham" | "Mulai Paham" | "Cukup Kuat" | "Mantap",',
+    '  "rubricBreakdown": { "accuracy": 0, "completeness": 0, "clarity": 0, "example": 0 },',
+    '  "missingConcepts": ["..."],',
+    '  "misconceptions": ["..."],',
+    '  "nextFollowUpQuestion": "..."',
+    '}',
   ].join("\n");
 
   const userPrompt = transcript
@@ -202,26 +215,38 @@ export async function POST(request: NextRequest) {
     systemInstruction: { parts: [{ text: systemPrompt }] },
     contents: [{ role: "user", parts: [{ text: userPrompt }] }],
     generationConfig: {
-      temperature: 0.45,
-      maxOutputTokens: 700,
+      temperature: 0.35,
+      maxOutputTokens: 900,
       responseMimeType: "application/json",
     },
   });
-  if (!r.ok) return feynmanFallback();
+  if (!r.ok) return mapuFallback();
 
   let parsed: Record<string, unknown>;
   try {
     parsed = JSON.parse(r.text || "{}") as Record<string, unknown>;
   } catch {
-    return feynmanFallback();
+    return mapuFallback();
   }
 
   const reply = String(parsed.reply ?? "").trim();
-  if (!reply) return feynmanFallback();
-  const stars = Math.min(5, Math.max(1, Math.round(Number(parsed.stars) || 3)));
+  if (!reply) return mapuFallback();
+
+  const evaluation =
+    normalizeMapuEvaluation(parsed, getFallbackQuestion(subtestCode)) ??
+    buildFallbackMapuGrading(subtestCode, topic, explanation).evaluation;
+
+  const stars = scoreToStars(evaluation.overallScore);
   const summaryFeedback =
     String(parsed.summaryFeedback ?? "").trim() ||
-    `Pemahaman topik ${topic} dinilai ${stars}/5 Bintang oleh Prof. Capy.`;
+    `${topic} (${subtestCode}): ${evaluation.overallScore}/100 (${evaluation.masteryLevel})`;
 
-  return NextResponse.json({ ok: true, model: r.model, reply, stars, summaryFeedback });
+  return NextResponse.json({
+    ok: true,
+    model: r.model,
+    reply,
+    stars,
+    summaryFeedback,
+    evaluation,
+  });
 }

@@ -33,9 +33,9 @@ const VARIANT_CLASSES: Record<ButtonVariant, string> = {
 };
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
-  sm: "px-2.5 py-1 text-xs",
-  md: "px-3.5 py-2 text-xs sm:text-sm",
-  lg: "px-5 py-2.5 text-sm sm:text-base",
+  sm: "min-h-[40px] sm:min-h-[34px] px-3 py-2 sm:px-2.5 sm:py-1.5 text-xs",
+  md: "min-h-[44px] sm:min-h-[40px] px-4 py-2 text-xs sm:text-sm",
+  lg: "min-h-[48px] px-5 py-2.5 text-sm sm:text-base",
 };
 
 export function PixelButton({
@@ -98,9 +98,9 @@ export function PixelCard({
 }: PixelCardProps) {
   const boxClass = variant === "dark" ? "pixel-box-dark" : "pixel-box";
   return (
-    <section className={`${boxClass} min-w-0 p-5 sm:p-6 space-y-4 ${className}`}>
+    <section className={`${boxClass} min-w-0 p-3 sm:p-5 space-y-4 ${className}`}>
       {(title || badge) && (
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#5C4033]/15 pb-3.5">
+        <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-[#5C4033]/15 pb-3.5">
           <div className="min-w-0 flex-1 space-y-1">
             {title && (
               <h2 className="font-pixel text-[11px] sm:text-xs leading-relaxed break-words">
@@ -117,7 +117,7 @@ export function PixelCard({
               </p>
             )}
           </div>
-          {badge && <div className="shrink-0">{badge}</div>}
+          {badge && <div className="w-full sm:w-auto sm:shrink-0">{badge}</div>}
         </header>
       )}
       {children}
@@ -172,9 +172,9 @@ export function PixelProgressBar({
   return (
     <div className="w-full">
       {label && (
-        <div className="mb-1 flex items-center justify-between text-xs font-semibold text-[#5c3a21]">
-          <span>{label}</span>
-          <span className="font-retro text-base">
+        <div className="mb-1.5 flex items-center justify-between gap-2 text-xs font-semibold text-[#5c3a21]">
+          <span className="truncate">{label}</span>
+          <span className="shrink-0 tabular-nums font-bold">
             {value} / {safeMax}
           </span>
         </div>
@@ -244,7 +244,7 @@ export function PixelModal({
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="border-2 border-[#3b2314] bg-[#fdf3dc] px-2 py-0.5 font-pixel text-[10px] text-[#2a1810] hover:bg-[#f6d089] cursor-pointer"
+            className="flex min-h-[40px] min-w-[40px] sm:min-h-[32px] sm:min-w-[32px] items-center justify-center border-2 border-[#3b2314] bg-[#fdf3dc] px-2 font-pixel text-[10px] text-[#2a1810] hover:bg-[#f6d089] cursor-pointer"
           >
             X
           </button>

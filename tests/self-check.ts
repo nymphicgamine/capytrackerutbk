@@ -836,4 +836,119 @@ const signupSrc = fs.readFileSync(
 );
 assert.match(signupSrc, /Spam/, "SignupForm should remind users to check Spam folder");
 
+// 19. Verify mobile-first layout hygiene (no duplicate safety net, clip overflow, responsive card header)
+assert.equal((css.match(/Mobile safety net/g) ?? []).length, 1, "Duplicate Mobile safety net in globals.css");
+assert.match(css, /overflow-x:\s*clip;/, "globals.css should use overflow-x: clip to preserve sticky header");
+const pixelUiSrc = fs.readFileSync(path.join(ROOT, "src", "components", "ui", "PixelUI.tsx"), "utf8");
+assert.match(pixelUiSrc, /flex-col sm:flex-row/, "PixelCard header must stack on mobile");
+
+// 20. Verify Phase 5 Learn with Mapu rebrand, voice transport, and strict rubric grading
+import {
+  buildFallbackMapuGrading,
+  masteryFromScore,
+  normalizeMapuEvaluation,
+  scoreToStars,
+} from "../src/lib/mapu-grading.ts";
+
+const mapuNav = NAV_DESTINATIONS.find((d) => d.href === "/feynman-tutor");
+assert.equal(mapuNav?.label, "Learn with Mapu");
+
+for (const rebrandedFile of [
+  path.join(ROOT, "src", "components", "FeynmanTutorClient.tsx"),
+  path.join(ROOT, "src", "components", "BurrowRoom.tsx"),
+  path.join(ROOT, "src", "components", "BurrowWelcomeGuide.tsx"),
+]) {
+  const src = fs.readFileSync(rebrandedFile, "utf8");
+  assert.equal(/Tutor AI Feynman|Prof\. Capy/i.test(src), false, `Old Feynman/Prof. Capy label left in ${rebrandedFile}`);
+}
+
+const shallow = buildFallbackMapuGrading("PU", "Modus Tollens", "Modus tollens itu logika");
+assert.ok(shallow.evaluation.overallScore < 45, "Shallow answer must score below 45");
+assert.ok(
+  shallow.evaluation.masteryLevel === "Belum Paham" || shallow.evaluation.masteryLevel === "Mulai Paham"
+);
+assert.ok(shallow.evaluation.missingConcepts.length > 0);
+
+const solid = buildFallbackMapuGrading(
+  "PU",
+  "Modus Tollens",
+  "Modus tollens adalah aturan penarikan kesimpulan logika jika P maka Q, karena Q bernilai salah maka P pasti salah. Contohnya jika hujan maka jalan basah, ternyata jalan tidak basah sehingga kesimpulannya tidak hujan."
+);
+assert.ok(solid.evaluation.overallScore > shallow.evaluation.overallScore);
+assert.equal(masteryFromScore(90), "Mantap");
+assert.equal(masteryFromScore(30), "Belum Paham");
+assert.equal(scoreToStars(92), 5);
+assert.equal(scoreToStars(25), 1);
+
+const norm = normalizeMapuEvaluation(
+  {
+    overallScore: 999,
+    rubricBreakdown: { accuracy: 22, completeness: 20, clarity: 21, example: 18 },
+    missingConcepts: ["Syarat batas", "tidak ada"],
+    misconceptions: [],
+    nextFollowUpQuestion: "Apa bedanya dengan Modus Ponens?",
+  },
+  "Fallback?"
+);
+assert.ok(norm);
+assert.equal(norm.overallScore, 81);
+assert.equal(norm.masteryLevel, "Cukup Kuat");
+assert.deepEqual(norm.missingConcepts, ["Syarat batas"]);
+
+// 21. Verify Read-Only Guest Mode invariants
+import {
+  GUEST_COOKIE_NAME,
+  GUEST_USER_ID,
+  buildGuestBurrowData,
+  buildGuestCabinMessages,
+  buildGuestFeynmanSessions,
+  buildGuestQuestionSources,
+  isGuestUserId,
+} from "../src/lib/guest.ts";
+
+assert.equal(GUEST_COOKIE_NAME, "capytracker_guest");
+assert.equal(isGuestUserId("guest"), true);
+assert.equal(isGuestUserId(""), true);
+assert.equal(isGuestUserId("550e8400-e29b-41d4-a716-446655440000"), false);
+
+// Guest Mode allows all 10 study routes + /login & /signup, while blocking /admin & /onboarding
+for (const guestAllowed of [
+  "/",
+  "/study-map",
+  "/materials",
+  "/question-bank",
+  "/study-planner",
+  "/analitik",
+  "/habits",
+  "/feynman-tutor",
+  "/capybara-shop",
+  "/settings",
+  "/login",
+  "/signup",
+]) {
+  assert.equal(
+    decideAuthRoute(guestAllowed, true, false, true).action,
+    "allow",
+    `Expected guest access on ${guestAllowed}`
+  );
+  assert.equal(
+    decideAuthRoute(guestAllowed, false, false, true).action,
+    "allow",
+    `Expected offline guest access on ${guestAllowed}`
+  );
+}
+for (const guestBlocked of ["/admin", "/onboarding", "/db-setup"]) {
+  const blockedDecision = decideAuthRoute(guestBlocked, true, false, true);
+  assert.equal(blockedDecision.action, "redirect", `Guest must not access ${guestBlocked}`);
+}
+
+const guestBurrow = buildGuestBurrowData();
+assert.equal(guestBurrow.isGuest, true);
+assert.equal(guestBurrow.isAdmin, false);
+assert.equal(guestBurrow.profile.id, GUEST_USER_ID);
+assert.ok(guestBurrow.friends.length >= 2);
+assert.ok(buildGuestCabinMessages().length >= 2);
+assert.ok(buildGuestQuestionSources().sources.length >= 1);
+assert.ok(buildGuestFeynmanSessions()[0]?.messages.some((m) => Boolean(m.evaluation)));
+
 console.log("PASS: All Phase 3/5 Launch & UTBK-SNBT 2027 self-checks succeeded.");

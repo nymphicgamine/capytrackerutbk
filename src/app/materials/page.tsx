@@ -1,5 +1,6 @@
 import { requireAuthenticatedBurrow } from "@/lib/require-burrow";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { buildGuestSharedMaterials } from "@/lib/guest";
 import { AppShell } from "@/components/AppShell";
 import { BankMateriClient } from "@/components/BankMateriClient";
 import { resolveProfileUsername } from "@/lib/username";
@@ -14,18 +15,23 @@ export default async function MaterialsPage({
 }) {
   const params = await searchParams;
   const data = await requireAuthenticatedBurrow();
-  const supabase = await createSupabaseServerClient();
 
-  const { data: sharedData, error: sharedError } = await supabase
-    .from("shared_materials")
-    .select(
-      "id, sender_id, recipient_id, sender_name, subtest, title, summary, youtube_url, sender_note, is_read, created_at"
-    )
-    .eq("recipient_id", data.profile.id)
-    .order("created_at", { ascending: false });
+  let sharedRows: SharedMaterialRow[] = [];
+  if (data.isGuest) {
+    sharedRows = buildGuestSharedMaterials();
+  } else {
+    const supabase = await createSupabaseServerClient();
+    const { data: sharedData, error: sharedError } = await supabase
+      .from("shared_materials")
+      .select(
+        "id, sender_id, recipient_id, sender_name, subtest, title, summary, youtube_url, sender_note, is_read, created_at"
+      )
+      .eq("recipient_id", data.profile.id)
+      .order("created_at", { ascending: false });
 
-  const sharedRows: SharedMaterialRow[] =
-    !sharedError && sharedData ? (sharedData as SharedMaterialRow[]) : [];
+    sharedRows =
+      !sharedError && sharedData ? (sharedData as SharedMaterialRow[]) : [];
+  }
 
   const senderDisplayName = resolveProfileUsername(data.profile);
 

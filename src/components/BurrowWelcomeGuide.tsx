@@ -98,8 +98,8 @@ const GUIDE_STEPS: GuideStep[] = [
   {
     id: "practice",
     tag: "LANGKAH 3 / 4",
-    title: "LATIHAN CBT & TUTOR FEYNMAN",
-    subtitle: "Ubah catatanmu jadi latihan soal dan uji pemahaman langsung dengan Prof. Capy.",
+    title: "LATIHAN CBT & LEARN WITH MAPU",
+    subtitle: "Ubah catatanmu jadi latihan soal dan uji pemahaman langsung bareng Mapu.",
     ctaHref: "/question-bank",
     ctaLabel: "Coba Bank Soal",
     accent: "#4a7c9b",
@@ -111,8 +111,8 @@ const GUIDE_STEPS: GuideStep[] = [
         tone: "bg-[#d9ebf5] border-[#5f92b0]/60 text-[#1a3e54]",
       },
       {
-        label: "Tutor AI Feynman",
-        detail: "Jelaskan materi dengan bahasamu sendiri. Prof. Capy beri skor 1–5 bintang.",
+        label: "Learn with Mapu",
+        detail: "Jelaskan materi lewat teks atau suara realtime. Mapu menilai rubrik konsep 0–100.",
         icon: Mic,
         tone: "bg-[#f8e4be] border-[#c49a5c]/70 text-[#4a2e16]",
       },

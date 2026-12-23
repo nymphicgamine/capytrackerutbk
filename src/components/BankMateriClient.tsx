@@ -20,6 +20,7 @@ import {
   Star,
 } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { GUEST_READONLY_MESSAGE, isGuestUserId } from "@/lib/guest";
 import { awardUserRewards } from "@/lib/progression";
 import {
   UTBK_2026_SUBMATERI,
@@ -67,9 +68,24 @@ export function BankMateriClient({
 }) {
   const router = useRouter();
   const { pushToast } = useToast();
+  const isGuest = isGuestUserId(userId);
 
-  const { state, analytics, updateSubmateri, markReviewedToday } =
-    useUtbkTrackerStore(userId, profileTargetDate);
+  const rawStore = useUtbkTrackerStore(userId, profileTargetDate);
+  const { state, analytics } = rawStore;
+  const updateSubmateri: typeof rawStore.updateSubmateri = (...args) => {
+    if (isGuest) {
+      pushToast(GUEST_READONLY_MESSAGE, "info");
+      return;
+    }
+    rawStore.updateSubmateri(...args);
+  };
+  const markReviewedToday: typeof rawStore.markReviewedToday = (...args) => {
+    if (isGuest) {
+      pushToast(GUEST_READONLY_MESSAGE, "info");
+      return;
+    }
+    rawStore.markReviewedToday(...args);
+  };
 
   const [activeView, setActiveView] = useState<"curriculum" | "shared">(
     initialTab === "shared" ? "shared" : "curriculum"
@@ -84,6 +100,7 @@ export function BankMateriClient({
   const [subtestFilter, setSubtestFilter] = useState<"ALL" | SubtestCode>("ALL");
   const [lowStarOnly, setLowStarOnly] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [showReviewPanel, setShowReviewPanel] = useState(
     Boolean(initialReviewOnly)
   );
@@ -254,14 +271,20 @@ export function BankMateriClient({
     state.weightedMode,
   ]);
 
+  const activeDrawerFilterCount =
+    (priorityFilter !== "ALL" ? 1 : 0) +
+    (statusFilter !== "ALL" ? 1 : 0) +
+    (subtestFilter !== "ALL" ? 1 : 0) +
+    (lowStarOnly ? 1 : 0);
+
   const hasActiveFilter =
-    priorityFilter !== "ALL" ||
-    statusFilter !== "ALL" ||
-    subtestFilter !== "ALL" ||
-    lowStarOnly ||
-    searchQuery.trim().length > 0;
+    activeDrawerFilterCount > 0 || searchQuery.trim().length > 0;
 
   async function handleStatusChange(item: SubmateriItem, next: StudyStatus) {
+    if (isGuest) {
+      pushToast(GUEST_READONLY_MESSAGE, "info");
+      return;
+    }
     const prev = state.progress[item.id]?.status ?? item.defaultStatus;
     updateSubmateri(item.id, { status: next }, true);
 
@@ -284,6 +307,7 @@ export function BankMateriClient({
 
   async function handleOpenSharedTab() {
     setActiveView("shared");
+    if (isGuest) return;
     const unreadIds = sharedMaterials.filter((m) => !m.is_read).map((m) => m.id);
     if (unreadIds.length === 0) return;
     try {
@@ -306,6 +330,10 @@ export function BankMateriClient({
 
   async function handleSendGift(e: React.FormEvent) {
     e.preventDefault();
+    if (isGuest) {
+      pushToast(GUEST_READONLY_MESSAGE, "info");
+      return;
+    }
     if (!giftItem || !recipientId) return;
     setSendingGift(true);
     try {
@@ -341,10 +369,11 @@ export function BankMateriClient({
       <PixelCard
         title="BANK MATERI UTBK 2027 (BAGIAN A–H)"
         badge={
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2 w-full sm:w-auto">
             <PixelButton
               type="button"
               size="sm"
+              className="flex-1 sm:flex-none"
               variant={activeView === "curriculum" ? "primary" : "secondary"}
               onClick={() => setActiveView("curriculum")}
             >
@@ -355,6 +384,7 @@ export function BankMateriClient({
               <PixelButton
                 type="button"
                 size="sm"
+                className="flex-1 sm:flex-none"
                 variant={activeView === "shared" ? "moss" : "secondary"}
                 onClick={handleOpenSharedTab}
               >
@@ -374,7 +404,7 @@ export function BankMateriClient({
         {activeView === "curriculum" ? (
           <div className="space-y-4">
             {/* Top Cluster Tabs: Semua A–H | TPS | LBM + Jadwal Review Button */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#5C4033]/35 pb-4">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-[#5C4033]/25 pb-4">
               <div
                 role="tablist"
                 aria-label="Filter Kelompok Kurikulum"
@@ -404,10 +434,10 @@ export function BankMateriClient({
                       role="tab"
                       aria-selected={active}
                       onClick={() => setClusterTab(tab.id)}
-                      className={`inline-flex items-center gap-2 whitespace-nowrap border px-3.5 py-2 text-xs font-bold transition-colors cursor-pointer ${
+                      className={`inline-flex min-h-[42px] sm:min-h-[38px] items-center justify-center gap-2 whitespace-nowrap border px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
                         active
-                          ? "border-[#3B2314] bg-[#2D1B10] text-[#E9A825]"
-                          : "rpg-subcard border-[#5C4033]/50 bg-[#FAF3E6] text-[#2D1B10] hover:border-[#3B2314]"
+                          ? "border-[#3B2314] bg-[#2D1B10] text-[#E9A825] font-bold"
+                          : "rpg-subcard border-[#5C4033]/40 bg-[#FAF3E6] text-[#2D1B10] hover:border-[#3B2314]"
                       }`}
                     >
                       <span>{tab.label}</span>
@@ -419,10 +449,10 @@ export function BankMateriClient({
               <button
                 type="button"
                 onClick={() => setShowReviewPanel((p) => !p)}
-                className={`inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 border px-3 py-2 text-xs font-bold transition-colors cursor-pointer ${
+                className={`inline-flex min-h-[42px] sm:min-h-[38px] w-full sm:w-auto items-center justify-center gap-1.5 whitespace-nowrap shrink-0 border px-3.5 py-2 text-xs font-bold transition-colors cursor-pointer ${
                   showReviewPanel
                     ? "border-[#3B2314] bg-[#D97724] text-[#FFFDF9]"
-                    : "border-[#5C4033]/50 bg-[#FAF3E6] rpg-subcard text-[#2D1B10] hover:border-[#3B2314]"
+                    : "border-[#5C4033]/40 bg-[#FAF3E6] rpg-subcard text-[#2D1B10] hover:border-[#3B2314]"
                 }`}
               >
                 <RefreshCw className="h-3.5 w-3.5 shrink-0" />
@@ -432,13 +462,18 @@ export function BankMateriClient({
 
             {/* Jadwal Review Panel (1–2 stars or > 7 days unreviewed) */}
             {showReviewPanel && (
-              <div className="rpg-subcard border border-[#D97724]/70 bg-[#FAF3E6] p-4 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <AlertCircle className="h-4 w-4 shrink-0 text-[#D97724]" />
-                    <h3 className="font-pixel text-[10px] text-[#D97724]">
-                      JADWAL REVIEW ULANG (1–2 BINTANG ATAU &gt; 7 HARI BELUM DIREVIEW)
-                    </h3>
+              <div className="rpg-subcard border border-[#D97724]/60 bg-[#FAF3E6] p-3 sm:p-4 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <AlertCircle className="h-4 w-4 shrink-0 text-[#D97724]" />
+                      <h3 className="font-pixel text-[10px] text-[#D97724]">
+                        JADWAL REVIEW ULANG
+                      </h3>
+                    </div>
+                    <p className="text-xs text-[#6e4e37]">
+                      1–2 Bintang atau &gt; 7 hari belum direview
+                    </p>
                   </div>
                   <span className="whitespace-nowrap shrink-0 text-xs font-bold">
                     {analytics.reviewQueue.length} Submateri
@@ -451,22 +486,24 @@ export function BankMateriClient({
                     hari terakhir dan tidak ada yang 1–2 Bintang).
                   </p>
                 ) : (
-                  <ul className="max-h-64 divide-y divide-[#5C4033]/25 overflow-y-auto border border-[#5C4033]/50 bg-[#FFFDF9] rpg-surface">
+                  <ul className="max-h-64 divide-y divide-[#5C4033]/20 overflow-y-auto border border-[#5C4033]/40 bg-[#FFFDF9] rpg-surface">
                     {analytics.reviewQueue.map(({ item, entry, reason }) => (
                       <li
                         key={item.id}
-                        className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-xs"
+                        className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 p-3 sm:px-4 text-xs"
                       >
-                        <div className="min-w-0 flex-1">
-                          <span className="mr-2 whitespace-nowrap font-pixel text-[9px] text-[#D97724]">
-                            [{item.section} • {item.priority}]
-                          </span>
-                          <strong className="capitalize">{item.title}</strong>
-                          <span className="ml-2 text-[#6e4e37]">
-                            ({item.topicGroup} — {reason})
-                          </span>
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="whitespace-nowrap font-pixel text-[8px] text-[#D97724]">
+                              {item.section} • {item.priority}
+                            </span>
+                            <strong className="capitalize">{item.title}</strong>
+                          </div>
+                          <p className="text-[11px] text-[#6e4e37]">
+                            {item.topicGroup} — {reason}
+                          </p>
                         </div>
-                        <div className="flex items-center gap-2.5 shrink-0">
+                        <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2.5 shrink-0">
                           <span className="whitespace-nowrap text-[11px] text-[#6e4e37]">
                             {entry?.stars ? `${entry.stars} Bintang` : "Belum dinilai"}
                           </span>
@@ -482,7 +519,7 @@ export function BankMateriClient({
                               );
                             }}
                           >
-                            <CheckCircle2 className="h-3 w-3 shrink-0" />
+                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                             <span>Sudah Direview</span>
                           </PixelButton>
                         </div>
@@ -493,101 +530,117 @@ export function BankMateriClient({
               </div>
             )}
 
-            {/* Calm Filters Grid (1/2/3 cols max) */}
-            <div className="rpg-subcard grid grid-cols-1 gap-3 border border-[#5C4033]/50 bg-[#FAF3E6] p-4 sm:grid-cols-2 lg:grid-cols-3">
-              <div className="relative sm:col-span-2 lg:col-span-2">
-                <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-[#8c583a]" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Cari submateri, topik, atau bagian..."
-                  aria-label="Cari submateri"
-                  className="pixel-input w-full pl-8 pr-3 py-1.5 text-xs"
-                />
-              </div>
+            {/* Calm Search Bar + Collapsible Secondary Filters */}
+            <div className="space-y-2.5">
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                <div className="relative flex-1 min-w-0">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[#8c583a]" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Cari submateri, topik, atau bagian..."
+                    aria-label="Cari submateri"
+                    className="pixel-input min-h-[42px] w-full pl-9 pr-3 py-2 text-sm sm:text-xs"
+                  />
+                </div>
 
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setLowStarOnly((p) => !p)}
-                  aria-pressed={lowStarOnly}
-                  className={`flex-1 inline-flex items-center justify-center gap-1.5 whitespace-nowrap border px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
-                    lowStarOnly
-                      ? "border-[#3B2314] bg-[#D97724] text-[#FFFDF9]"
-                      : "border-[#5C4033]/50 bg-[#FFFDF9] text-[#2D1B10] rpg-surface hover:border-[#3B2314]"
-                  }`}
-                >
-                  <Filter className="h-3.5 w-3.5 shrink-0" />
-                  <span>&lt; 3 Bintang</span>
-                </button>
-
-                {hasActiveFilter && (
+                <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    onClick={() => {
-                      setPriorityFilter("ALL");
-                      setStatusFilter("ALL");
-                      setSubtestFilter("ALL");
-                      setLowStarOnly(false);
-                      setSearchQuery("");
-                    }}
-                    className="whitespace-nowrap shrink-0 border border-[#5C4033]/50 bg-[#FFFDF9] rpg-surface px-3 py-1.5 text-xs font-bold hover:bg-[#E9A825] cursor-pointer"
+                    onClick={() => setFiltersOpen((p) => !p)}
+                    aria-expanded={filtersOpen}
+                    className={`flex-1 sm:flex-none inline-flex min-h-[42px] items-center justify-center gap-1.5 whitespace-nowrap border px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                      filtersOpen || activeDrawerFilterCount > 0
+                        ? "border-[#3B2314] bg-[#2D1B10] text-[#E9A825] font-bold"
+                        : "border-[#5C4033]/35 bg-[#FAF3E6] rpg-subcard text-[var(--ink-primary)] hover:border-[#3B2314]"
+                    }`}
                   >
-                    Reset
+                    <Filter className="h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      Filter{activeDrawerFilterCount > 0 ? ` (${activeDrawerFilterCount})` : ""}
+                    </span>
                   </button>
-                )}
+
+                  {hasActiveFilter && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPriorityFilter("ALL");
+                        setStatusFilter("ALL");
+                        setSubtestFilter("ALL");
+                        setLowStarOnly(false);
+                        setSearchQuery("");
+                      }}
+                      className="min-h-[42px] whitespace-nowrap shrink-0 border border-[#5C4033]/35 bg-[#FFFDF9] rpg-surface px-3 py-2 text-xs font-semibold hover:bg-[#E9A825] cursor-pointer"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
               </div>
 
-              <div>
-                <select
-                  aria-label="Filter Prioritas"
-                  value={priorityFilter}
-                  onChange={(e) =>
-                    setPriorityFilter(e.target.value as "ALL" | PriorityLevel)
-                  }
-                  className="pixel-input w-full px-2.5 py-1.5 text-xs font-bold cursor-pointer"
-                >
-                  <option value="ALL">Semua Prioritas</option>
-                  <option value="P1">Prioritas P1 (Wajib)</option>
-                  <option value="P2">Prioritas P2 (Penguat)</option>
-                  <option value="P3">Prioritas P3 (Pelengkap)</option>
-                </select>
-              </div>
+              {filtersOpen && (
+                <div className="rpg-subcard grid grid-cols-1 gap-2.5 border border-[#5C4033]/30 bg-[#FAF3E6] p-3 sm:grid-cols-2 lg:grid-cols-3">
+                  <select
+                    aria-label="Filter Prioritas"
+                    value={priorityFilter}
+                    onChange={(e) =>
+                      setPriorityFilter(e.target.value as "ALL" | PriorityLevel)
+                    }
+                    className="pixel-input min-h-[42px] w-full px-3 py-2 text-sm sm:text-xs font-semibold cursor-pointer"
+                  >
+                    <option value="ALL">Semua Prioritas</option>
+                    <option value="P1">Prioritas P1 (Wajib)</option>
+                    <option value="P2">Prioritas P2 (Penguat)</option>
+                    <option value="P3">Prioritas P3 (Pelengkap)</option>
+                  </select>
 
-              <div>
-                <select
-                  aria-label="Filter Status"
-                  value={statusFilter}
-                  onChange={(e) =>
-                    setStatusFilter(e.target.value as "ALL" | StudyStatus)
-                  }
-                  className="pixel-input w-full px-2.5 py-1.5 text-xs font-bold cursor-pointer"
-                >
-                  <option value="ALL">Semua Status</option>
-                  <option value="Belum">Status: Belum</option>
-                  <option value="Sedang">Status: Sedang</option>
-                  <option value="Selesai">Status: Selesai</option>
-                </select>
-              </div>
+                  <select
+                    aria-label="Filter Status"
+                    value={statusFilter}
+                    onChange={(e) =>
+                      setStatusFilter(e.target.value as "ALL" | StudyStatus)
+                    }
+                    className="pixel-input min-h-[42px] w-full px-3 py-2 text-sm sm:text-xs font-semibold cursor-pointer"
+                  >
+                    <option value="ALL">Semua Status</option>
+                    <option value="Belum">Status: Belum</option>
+                    <option value="Sedang">Status: Sedang</option>
+                    <option value="Selesai">Status: Selesai</option>
+                  </select>
 
-              <div>
-                <select
-                  aria-label="Filter Subtes"
-                  value={subtestFilter}
-                  onChange={(e) =>
-                    setSubtestFilter(e.target.value as "ALL" | SubtestCode)
-                  }
-                  className="pixel-input w-full px-2.5 py-1.5 text-xs font-bold cursor-pointer"
-                >
-                  <option value="ALL">Semua 7 Subtes</option>
-                  {UTBK_SUBTESTS.map((st) => (
-                    <option key={st.code} value={st.code}>
-                      {st.code} — {st.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
+                  <select
+                    aria-label="Filter Subtes"
+                    value={subtestFilter}
+                    onChange={(e) =>
+                      setSubtestFilter(e.target.value as "ALL" | SubtestCode)
+                    }
+                    className="pixel-input min-h-[42px] w-full px-3 py-2 text-sm sm:text-xs font-semibold cursor-pointer"
+                  >
+                    <option value="ALL">Semua 7 Subtes</option>
+                    {UTBK_SUBTESTS.map((st) => (
+                      <option key={st.code} value={st.code}>
+                        {st.code} — {st.name}
+                      </option>
+                    ))}
+                  </select>
+
+                  <button
+                    type="button"
+                    onClick={() => setLowStarOnly((p) => !p)}
+                    aria-pressed={lowStarOnly}
+                    className={`sm:col-span-2 lg:col-span-3 inline-flex min-h-[42px] items-center justify-center gap-1.5 border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                      lowStarOnly
+                        ? "border-[#3B2314] bg-[#D97724] text-[#FFFDF9] font-bold"
+                        : "border-[#5C4033]/35 bg-[#FFFDF9] text-[#2D1B10] rpg-surface hover:border-[#3B2314]"
+                    }`}
+                  >
+                    <Star className="h-3.5 w-3.5 shrink-0" />
+                    <span>Hanya tampilkan materi &lt; 3 Bintang</span>
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* Accordion per Section (Bagian A–H) */}
@@ -631,10 +684,10 @@ export function BankMateriClient({
                           }))
                         }
                         aria-expanded={isOpen}
-                        className="rpg-subcard flex w-full flex-wrap items-center justify-between gap-4 border-b border-[#5C4033]/35 bg-[#FAF3E6] px-4 py-3.5 text-left cursor-pointer"
+                        className="rpg-subcard flex w-full flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-[#5C4033]/25 bg-[#FAF3E6] p-3 sm:p-4 text-left cursor-pointer"
                       >
-                        <div className="flex min-w-0 flex-1 items-start gap-3">
-                          <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center border border-[#5C4033]/50 bg-[#2D1B10] text-[#E9A825]">
+                        <div className="flex min-w-0 flex-1 items-start gap-2.5 sm:gap-3">
+                          <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center border border-[#5C4033]/50 bg-[#2D1B10] text-[#E9A825]">
                             {isOpen ? (
                               <ChevronDown className="h-4 w-4" />
                             ) : (
@@ -642,10 +695,10 @@ export function BankMateriClient({
                             )}
                           </span>
                           <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <h3 className="text-sm sm:text-base font-bold break-words">
-                                {section.title}
-                              </h3>
+                            <h3 className="text-sm sm:text-base font-bold leading-snug break-words">
+                              {section.title}
+                            </h3>
+                            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                               {section.clusters.map((cl) => (
                                 <PixelBadge
                                   key={cl}
@@ -663,7 +716,7 @@ export function BankMateriClient({
                                 <PixelBadge tone="berry">BARU SEMUA</PixelBadge>
                               )}
                             </div>
-                            <p className="mt-1 text-xs text-[#6e4e37]">
+                            <p className="mt-1.5 text-xs text-[#6e4e37] leading-relaxed">
                               {section.subtitle}
                             </p>
                           </div>
@@ -680,11 +733,11 @@ export function BankMateriClient({
                       </button>
 
                       {isOpen && (
-                        <div className="p-4 sm:p-5 space-y-4">
+                        <div className="p-3 sm:p-5 space-y-4">
                           {/* Curated YouTube Playlists (Alternatifa.Project, etc.) */}
-                          <div className="rpg-subcard border border-[#5C4033]/50 bg-[#FAF3E6] p-3.5">
+                          <div className="rpg-subcard border border-[#5C4033]/40 bg-[#FAF3E6] p-3 sm:p-3.5">
                             <p className="mb-2.5 font-pixel text-[9px] text-[#6e4e37]">
-                              PLAYLIST & SUMBER VIDEO BAGIAN {section.code}:
+                              PLAYLIST VIDEO BAGIAN {section.code}
                             </p>
                             <div className="flex flex-wrap gap-2">
                               {section.videos.map((vid) => (
@@ -693,14 +746,14 @@ export function BankMateriClient({
                                   href={vid.url}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className={`inline-flex items-center gap-1.5 border px-3 py-1.5 text-xs font-bold transition-colors ${
+                                  className={`inline-flex min-h-[40px] items-center gap-1.5 border px-3 py-2 text-xs font-semibold transition-colors ${
                                     vid.isAlternatifa
                                       ? "border-[#3B2314] bg-[#3A7D44] text-[#FFFDF9] hover:brightness-110"
-                                      : "border-[#5C4033]/50 bg-[#FFFDF9] text-[#2D1B10] rpg-surface hover:border-[#3B2314]"
+                                      : "border-[#5C4033]/40 bg-[#FFFDF9] text-[#2D1B10] rpg-surface hover:border-[#3B2314]"
                                   }`}
                                 >
                                   <PlayCircle className="h-3.5 w-3.5 shrink-0" />
-                                  <span>{vid.title}</span>
+                                  <span className="break-words">{vid.title}</span>
                                   <ExternalLink className="h-3 w-3 shrink-0 opacity-80" />
                                 </a>
                               ))}
@@ -714,9 +767,9 @@ export function BankMateriClient({
                               return (
                                 <div
                                   key={topicGroup}
-                                  className="border border-[#5C4033]/50"
+                                  className="border border-[#5C4033]/40"
                                 >
-                                  <div className="rpg-subcard flex flex-wrap items-center justify-between gap-2 border-b border-[#5C4033]/35 bg-[#FAF3E6] px-4 py-2.5">
+                                  <div className="rpg-subcard flex flex-wrap items-center justify-between gap-2 border-b border-[#5C4033]/25 bg-[#FAF3E6] p-3 sm:px-4 sm:py-2.5">
                                     <div className="flex flex-wrap items-center gap-2">
                                       <span className="text-xs sm:text-sm font-bold">
                                         {topicGroup}
@@ -741,7 +794,7 @@ export function BankMateriClient({
                                     </span>
                                   </div>
 
-                                  <ul className="divide-y divide-[#5C4033]/25">
+                                  <ul className="divide-y divide-[#5C4033]/20">
                                     {items.map((item) => {
                                       const entry = state.progress[item.id];
                                       const curStatus =
@@ -757,14 +810,14 @@ export function BankMateriClient({
                                       return (
                                         <li
                                           key={item.id}
-                                          className="px-4 py-3 transition-colors hover:bg-[#FAF3E6]/45"
+                                          className="p-3 sm:px-4 sm:py-3.5 transition-colors hover:bg-[#FAF3E6]/45"
                                         >
-                                          <div className="flex flex-wrap items-center justify-between gap-3">
+                                          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                                             {/* Left: Title & Quick Actions */}
                                             <div className="min-w-0 flex-1">
                                               <div className="flex flex-wrap items-center gap-1.5">
                                                 <span
-                                                  className={`text-xs sm:text-sm font-semibold capitalize break-words ${
+                                                  className={`text-sm font-semibold capitalize break-words ${
                                                     curStatus === "Selesai"
                                                       ? "text-[#3A7D44] line-through"
                                                       : ""
@@ -772,7 +825,7 @@ export function BankMateriClient({
                                                 >
                                                   {item.title}
                                                 </span>
-                                                <span className="whitespace-nowrap shrink-0 border border-[#5C4033]/50 px-1.5 py-0.5 font-pixel text-[8px]">
+                                                <span className="whitespace-nowrap shrink-0 border border-[#5C4033]/40 px-1.5 py-0.5 font-pixel text-[8px]">
                                                   {item.priority}
                                                 </span>
                                                 {item.isNew && (
@@ -782,8 +835,8 @@ export function BankMateriClient({
                                                 )}
                                               </div>
 
-                                              <div className="mt-1.5 flex flex-wrap items-center gap-3 text-[11px] text-[#6e4e37]">
-                                                <span className="inline-flex items-center gap-1">
+                                              <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[#6e4e37]">
+                                                <span className="inline-flex items-center gap-1 text-[11px]">
                                                   <Clock className="h-3 w-3 shrink-0" />
                                                   <span>
                                                     Review:{" "}
@@ -796,7 +849,7 @@ export function BankMateriClient({
                                                   onClick={() =>
                                                     markReviewedToday(item.id)
                                                   }
-                                                  className="font-bold text-[#3A7D44] underline cursor-pointer"
+                                                  className="inline-flex min-h-[36px] sm:min-h-[28px] items-center border border-[#3A7D44]/40 bg-[#e7f6e9]/70 px-2.5 py-1 text-xs font-semibold text-[#23572b] hover:bg-[#d8f0dc] cursor-pointer"
                                                 >
                                                   Tandai Review
                                                 </button>
@@ -809,7 +862,7 @@ export function BankMateriClient({
                                                       [item.id]: !p[item.id],
                                                     }))
                                                   }
-                                                  className="font-bold text-[#D97724] underline cursor-pointer"
+                                                  className="inline-flex min-h-[36px] sm:min-h-[28px] items-center border border-[#D97724]/40 bg-[#FAF3E6] rpg-subcard px-2.5 py-1 text-xs font-semibold text-[#b85f14] hover:border-[#D97724] cursor-pointer"
                                                 >
                                                   {noteOpen
                                                     ? "Tutup Catatan"
@@ -822,10 +875,10 @@ export function BankMateriClient({
                                                     onClick={() =>
                                                       setGiftItem(item)
                                                     }
-                                                    className="inline-flex items-center gap-1 font-bold text-[#6e4e37] underline cursor-pointer"
+                                                    className="inline-flex min-h-[36px] sm:min-h-[28px] items-center gap-1 border border-[#5C4033]/35 bg-[#FAF3E6] rpg-subcard px-2.5 py-1 text-xs font-semibold text-[#6e4e37] hover:border-[#3B2314] cursor-pointer"
                                                   >
                                                     <Gift className="h-3 w-3 shrink-0" />
-                                                    <span>Kirim Teman</span>
+                                                    <span>Kirim</span>
                                                   </button>
                                                 )}
 
@@ -835,26 +888,26 @@ export function BankMateriClient({
                                                   onClick={() =>
                                                     void handleGenerateMicroSteps(item)
                                                   }
-                                                  className="inline-flex items-center gap-1 font-bold text-[#2D1B10] underline hover:text-[#D97724] cursor-pointer disabled:opacity-50"
+                                                  className="inline-flex min-h-[36px] sm:min-h-[28px] items-center gap-1 border border-[#5C4033]/35 bg-[#FAF3E6] rpg-subcard px-2.5 py-1 text-xs font-semibold text-[#2D1B10] hover:border-[#D97724] cursor-pointer disabled:opacity-50"
                                                 >
                                                   <Sparkles className="h-3 w-3 shrink-0 text-[#D97724]" />
                                                   <span>
                                                     {loadingMicroId === item.id
                                                       ? "Menyiapkan..."
                                                       : microStepsById[item.id]
-                                                        ? "Tutup Langkah Kecil"
-                                                        : "Pecah Jadi Langkah Kecil"}
+                                                        ? "Tutup Langkah"
+                                                        : "Pecah 5 Menit"}
                                                   </span>
                                                 </button>
                                               </div>
                                             </div>
 
                                             {/* Right: 1–5 Bintang + Status (Belum/Sedang/Selesai) */}
-                                            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                                            <div className="flex flex-wrap items-center gap-2 shrink-0">
                                               <div
                                                 role="group"
                                                 aria-label={`Rating bintang untuk ${item.title}`}
-                                                className="inline-flex items-center gap-0.5 border border-[#5C4033]/50 bg-[#FAF3E6] rpg-subcard px-1.5 py-1"
+                                                className="inline-flex min-h-[40px] sm:min-h-[34px] items-center gap-0.5 border border-[#5C4033]/40 bg-[#FAF3E6] rpg-subcard px-1.5"
                                               >
                                                 {[1, 2, 3, 4, 5].map((starVal) => {
                                                   const filled =
@@ -878,10 +931,10 @@ export function BankMateriClient({
                                                           true
                                                         )
                                                       }
-                                                      className="p-0.5 transition-transform hover:scale-110 cursor-pointer"
+                                                      className="flex min-h-[36px] min-w-[28px] sm:min-h-[30px] sm:min-w-[24px] items-center justify-center transition-transform hover:scale-110 cursor-pointer"
                                                     >
                                                       <Star
-                                                        className={`h-3.5 w-3.5 ${
+                                                        className={`h-4 w-4 sm:h-3.5 sm:w-3.5 ${
                                                           filled
                                                             ? "fill-[#E9A825] text-[#3B2314]"
                                                             : "text-[#8c583a]/50"
@@ -895,7 +948,7 @@ export function BankMateriClient({
                                               <div
                                                 role="group"
                                                 aria-label={`Status belajar ${item.title}`}
-                                                className="inline-flex border border-[#5C4033]/50"
+                                                className="flex flex-1 sm:flex-none border border-[#5C4033]/40"
                                               >
                                                 {(
                                                   [
@@ -922,9 +975,9 @@ export function BankMateriClient({
                                                           stOpt
                                                         )
                                                       }
-                                                      className={`whitespace-nowrap px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
+                                                      className={`flex-1 sm:flex-none min-h-[40px] sm:min-h-[34px] whitespace-nowrap px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                                                         active
-                                                          ? activeStyle
+                                                          ? `${activeStyle} font-bold`
                                                           : "bg-[#FFFDF9] text-[#2D1B10] rpg-surface hover:bg-[#FAF3E6]"
                                                       }`}
                                                     >
@@ -937,11 +990,11 @@ export function BankMateriClient({
                                           </div>
 
                                           {microStepsById[item.id] && (
-                                            <div className="mt-2 border border-[#3A7D44]/60 bg-[#e7f6e9] p-2.5 text-xs text-[#173a1d] space-y-1">
+                                            <div className="mt-3 border border-[#3A7D44]/50 bg-[#e7f6e9] p-3 text-xs sm:text-sm text-[#173a1d] space-y-1.5">
                                               <p className="font-pixel text-[9px] text-[#23572b]">
-                                                3 LANGKAH KECIL (5 MENIT) DARI PROF. CAPY:
+                                                3 LANGKAH KECIL (5 MENIT)
                                               </p>
-                                              <ol className="list-decimal pl-4 space-y-1">
+                                              <ol className="list-decimal pl-4 space-y-1 leading-relaxed">
                                                 {microStepsById[item.id].map((step, sIdx) => (
                                                   <li key={sIdx}>{step}</li>
                                                 ))}
@@ -950,7 +1003,7 @@ export function BankMateriClient({
                                           )}
 
                                           {noteOpen && (
-                                            <div className="mt-2.5">
+                                            <div className="mt-3">
                                               <input
                                                 type="text"
                                                 value={curNote}
@@ -961,7 +1014,7 @@ export function BankMateriClient({
                                                 }
                                                 placeholder="Tulis catatan rumus penting, jebakan soal, atau rangkuman singkat..."
                                                 aria-label={`Catatan pribadi ${item.title}`}
-                                                className="pixel-input w-full px-2.5 py-1.5 text-xs"
+                                                className="pixel-input min-h-[42px] w-full px-3 py-2 text-sm sm:text-xs"
                                               />
                                             </div>
                                           )}
@@ -993,7 +1046,7 @@ export function BankMateriClient({
               sharedMaterials.map((item) => (
                 <article
                   key={item.id}
-                  className="rpg-subcard border border-[#5C4033]/50 bg-[#FAF3E6] p-4 space-y-2.5"
+                  className="rpg-subcard border border-[#5C4033]/40 bg-[#FAF3E6] p-3 sm:p-4 space-y-2.5"
                 >
                   <div className="flex flex-wrap items-center gap-1.5">
                     <PixelBadge tone="sky">
@@ -1003,7 +1056,7 @@ export function BankMateriClient({
                   </div>
                   <h3 className="text-sm font-bold">{item.title}</h3>
                   {item.sender_note && (
-                    <p className="border border-[#5C4033]/50 bg-[#FFFDF9] rpg-surface p-3 text-xs">
+                    <p className="border border-[#5C4033]/40 bg-[#FFFDF9] rpg-surface p-3 text-xs">
                       <strong>Catatan Teman:</strong> {item.sender_note}
                     </p>
                   )}
@@ -1013,7 +1066,7 @@ export function BankMateriClient({
                         href={item.youtube_url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="pixel-btn inline-flex items-center gap-1.5 bg-[#3A7D44] px-3 py-1.5 text-xs font-bold text-[#FFFDF9]"
+                        className="pixel-btn inline-flex min-h-[42px] items-center gap-1.5 bg-[#3A7D44] px-3.5 py-2 text-xs font-bold text-[#FFFDF9]"
                       >
                         <PlayCircle className="h-3.5 w-3.5 shrink-0" />
                         <span>Buka Tautan Video</span>
@@ -1065,7 +1118,7 @@ export function BankMateriClient({
               <select
                 value={recipientId}
                 onChange={(e) => setRecipientId(e.target.value)}
-                className="pixel-input w-full px-2.5 py-1.5 text-xs"
+                className="pixel-input min-h-[42px] w-full px-3 py-2 text-sm sm:text-xs"
               >
                 {friends.map((f) => (
                   <option key={f.friend_id} value={f.friend_id}>
@@ -1081,7 +1134,7 @@ export function BankMateriClient({
                 value={senderNote}
                 onChange={(e) => setSenderNote(e.target.value)}
                 placeholder="Semangat belajar topik P1 ini bareng-bareng!"
-                className="pixel-input w-full px-2.5 py-1.5 text-xs"
+                className="pixel-input min-h-[42px] w-full px-3 py-2 text-sm sm:text-xs"
               />
             </div>
           </form>
