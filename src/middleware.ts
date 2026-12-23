@@ -7,9 +7,25 @@ import {
 } from "@/lib/supabase/env";
 
 export async function middleware(request: NextRequest) {
-  const { pathname } = request.nextUrl;
+  const { pathname, searchParams } = request.nextUrl;
   const { url, anonKey, configured } = getSupabaseEnv();
-  const isGuest = request.cookies.get(GUEST_COOKIE_NAME)?.value === "1";
+  const guestQuery = searchParams.get("guest") === "1";
+  if (guestQuery) {
+    request.cookies.set(GUEST_COOKIE_NAME, "1");
+  }
+  const isGuest =
+    guestQuery || request.cookies.get(GUEST_COOKIE_NAME)?.value === "1";
+
+  const attachGuestCookie = (res: NextResponse) => {
+    if (guestQuery) {
+      res.cookies.set(GUEST_COOKIE_NAME, "1", {
+        path: "/",
+        maxAge: 86400,
+        sameSite: "lax",
+      });
+    }
+    return res;
+  };
 
   if (!configured) {
     const decision = decideAuthRoute(pathname, false, false, isGuest);
@@ -24,7 +40,7 @@ export async function middleware(request: NextRequest) {
       }
       return NextResponse.redirect(redirectUrl);
     }
-    return NextResponse.next();
+    return attachGuestCookie(NextResponse.next({ request }));
   }
 
   let supabaseResponse = NextResponse.next({ request });
@@ -71,7 +87,7 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(redirectUrl);
   }
 
-  return supabaseResponse;
+  return attachGuestCookie(supabaseResponse);
 }
 
 export const config = {

@@ -11,6 +11,8 @@ import {
   MessageSquare,
   Mic,
   MicOff,
+  PhoneCall,
+  PhoneOff,
   Plus,
   Radio,
   Send,
@@ -30,7 +32,9 @@ import {
 import type { MapuEvaluation, MasteryLevel } from "@/lib/mapu-grading";
 import {
   BrowserMapuVoiceTransport,
+  GeminiLiveCallTransport,
   getVoiceSupport,
+  type MapuVoiceEngine,
   type MapuVoiceState,
 } from "@/lib/mapu-voice";
 import type { BurrowData } from "@/lib/types";
@@ -160,10 +164,12 @@ export function FeynmanTutorClient({
   data,
   initialSessions,
   schemaReady,
+  initialVoiceMode = false,
 }: {
   data: BurrowData;
   initialSessions: FeynmanSessionRow[];
   schemaReady: boolean;
+  initialVoiceMode?: boolean;
 }) {
   const router = useRouter();
   const { pushToast } = useToast();
@@ -186,26 +192,41 @@ export function FeynmanTutorClient({
   const [dbReady, setDbReady] = useState(schemaReady);
   const [historyOpen, setHistoryOpen] = useState(false);
 
-  // Realtime Voice Mode state
-  const [voiceMode, setVoiceMode] = useState(false);
-  const [voiceMuted, setVoiceMuted] = useState(false);
+  // Instant Voice Assistant state (ChatGPT-style hands-free live call)
+  const [voiceMode, setVoiceMode] = useState(initialVoiceMode);
+  const [callActive, setCallActive] = useState(false);
+  const [micMuted, setMicMuted] = useState(false);
+  const [voiceEngine, setVoiceEngine] = useState<MapuVoiceEngine>(null);
   const [voiceState, setVoiceState] = useState<MapuVoiceState>("idle");
-  const [liveTranscript, setLiveTranscript] = useState("");
+  const [audioLevel, setAudioLevel] = useState(0);
+  const [liveUserCaption, setLiveUserCaption] = useState("");
+  const [liveMapuCaption, setLiveMapuCaption] = useState("");
   const [speakingIdx, setSpeakingIdx] = useState<number | null>(null);
-  const [voiceSupport, setVoiceSupport] = useState({ stt: false, tts: false });
+  const [voiceSupport, setVoiceSupport] = useState({
+    stt: false,
+    tts: false,
+    webAudio: false,
+  });
 
-  const transportRef = useRef<BrowserMapuVoiceTransport | null>(null);
+  const browserTransportRef = useRef<BrowserMapuVoiceTransport | null>(null);
+  const geminiLiveRef = useRef<GeminiLiveCallTransport | null>(null);
+  const callActiveRef = useRef(callActive);
+  const micMutedRef = useRef(micMuted);
   const voiceModeRef = useRef(voiceMode);
-  const voiceMutedRef = useRef(voiceMuted);
+  const voiceEngineRef = useRef(voiceEngine);
   const subtestRef = useRef(subtest);
   const topicRef = useRef(topic);
   const messagesRef = useRef(messages);
+  const activeSessionIdRef = useRef(activeSessionId);
 
+  callActiveRef.current = callActive;
+  micMutedRef.current = micMuted;
   voiceModeRef.current = voiceMode;
-  voiceMutedRef.current = voiceMuted;
+  voiceEngineRef.current = voiceEngine;
   subtestRef.current = subtest;
   topicRef.current = topic;
   messagesRef.current = messages;
+  activeSessionIdRef.current = activeSessionId;
 
   const topicSuggestions = useMemo(
     () =>
@@ -227,25 +248,190 @@ export function FeynmanTutorClient({
     []
   );
 
+  const persistSessionMessages = useCallback(
+    async (
+      fullMessages: FeynmanMessage[],
+      effectiveTopic: string,
+      stars: number,
+      summaryFeedback: string,
+      evaluation?: MapuEvaluation | null
+    ) => {
+      if (isGuest || !dbReady) return;
+      const curId = activeSessionIdRef.current;
+      const isBrandNew = !curId;
+      let savedNew = false;
+
+      try {
+        const supabase = createSupabaseBrowserClient();
+        if (curId && !curId.startsWith("local-")) {
+          const { data: updated, error } = await supabase
+            .from("feynman_sessions")
+            .update({
+              subtest: subtestRef.current,
+              topic: effectiveTopic,
+              messages: fullMessages,
+              stars,
+              summary_feedback: summaryFeedback,
+            })
+            .eq("id", curId)
+            .eq("user_id", userId)
+            .select(
+              "id, user_id, subtest, topic, messages, stars, summary_feedback, created_at, updated_at"
+            )
+            .single<FeynmanSessionRow>();
+          if (!error && updated) {
+            setSessions((prev) =>
+              prev.map((s) => (s.id === updated.id ? updated : s))
+            );
+          }
+        } else {
+          const { data: inserted, error } = await supabase
+            .from("feynman_sessions")
+            .insert({
+              user_id: userId,
+              subtest: subtestRef.current,
+              topic: effectiveTopic,
+              messages: fullMessages,
+              stars,
+              summary_feedback: summaryFeedback,
+            })
+            .select(
+              "id, user_id, subtest, topic, messages, stars, summary_feedback, created_at, updated_at"
+            )
+            .single<FeynmanSessionRow>();
+          if (!error && inserted) {
+            setActiveSessionId(inserted.id);
+            activeSessionIdRef.current = inserted.id;
+            setSessions((prev) => [inserted, ...prev]);
+            savedNew = true;
+          } else if (error) {
+            setDbReady(false);
+          }
+        }
+
+        if (isBrandNew && savedNew) {
+          const reward = await awardUserRewards(supabase, userId, 20, 10);
+          if (reward.data) {
+            const scoreLabel = evaluation
+              ? `${evaluation.overallScore}/100 (${evaluation.masteryLevel})`
+              : `${stars}/5`;
+            pushToast(
+              `Evaluasi Mapu: ${scoreLabel} • +20 XP & +10 Koin`,
+              "success"
+            );
+            router.refresh();
+          }
+        }
+      } catch {
+        // Ignore transient persistence errors during active conversation
+      }
+    },
+    [dbReady, isGuest, pushToast, router, userId]
+  );
+
+  // Background non-blocking rubric evaluation for Gemini Live native audio turns
+  const runBackgroundRubricForLiveTurn = useCallback(
+    async (userSpoken: string, fullMessagesSnapshot: FeynmanMessage[]) => {
+      if (isGuest || userSpoken.trim().length < 18) return;
+      const effectiveTopic =
+        topicRef.current.trim() ||
+        userSpoken.split(/[.?!,\n]/)[0]?.trim().slice(0, 64) ||
+        `Konsep ${subtestRef.current}`;
+
+      if (!topicRef.current.trim()) {
+        setTopic(effectiveTopic);
+      }
+
+      try {
+        const res = await fetch("/api/feynman", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            subtest: subtestRef.current,
+            topic: effectiveTopic,
+            explanation: userSpoken,
+            voiceMode: true,
+            history: fullMessagesSnapshot
+              .slice(0, -2)
+              .map((m) => ({ role: m.role, content: m.content })),
+          }),
+        });
+        const json = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          stars?: number;
+          summaryFeedback?: string;
+          evaluation?: MapuEvaluation;
+        } | null;
+        if (!res.ok || !json?.ok || !json.evaluation) return;
+
+        const stars = json.stars ?? 3;
+        let updatedMessages: FeynmanMessage[] = [];
+        setMessages((prev) => {
+          const copy = [...prev];
+          for (let i = copy.length - 1; i >= 0; i -= 1) {
+            if (copy[i]?.role === "assistant" && !copy[i]?.evaluation) {
+              copy[i] = {
+                ...copy[i],
+                stars,
+                evaluation: json.evaluation ?? null,
+              };
+              break;
+            }
+          }
+          updatedMessages = copy;
+          return copy;
+        });
+
+        if (updatedMessages.length > 0) {
+          await persistSessionMessages(
+            updatedMessages,
+            effectiveTopic,
+            stars,
+            json.summaryFeedback ?? "",
+            json.evaluation
+          );
+        }
+      } catch {
+        // Silent background helper — never disrupts live voice stream
+      }
+    },
+    [isGuest, persistSessionMessages]
+  );
+
   const submitExplanation = useCallback(
     async (rawExplanation: string, fromVoice: boolean) => {
       if (isGuest) {
         pushToast(GUEST_READONLY_MESSAGE, "info");
         return;
       }
-      const cleanTopic = topicRef.current.trim();
       const cleanText = rawExplanation.trim();
+      const cleanTopic =
+        topicRef.current.trim() ||
+        (fromVoice && cleanText
+          ? cleanText.split(/[.?!,\n]/)[0]?.trim().slice(0, 64) ||
+            `Diskusi ${subtestRef.current}`
+          : "");
+
       if (!cleanTopic) {
-        pushToast("Isi dulu konsep atau topik yang mau kamu jelaskan ke Mapu.", "info");
+        pushToast(
+          "Isi dulu konsep atau topik yang mau kamu jelaskan ke Mapu.",
+          "info"
+        );
         return;
       }
       if (!cleanText) {
-        pushToast("Ketik atau ucapkan penjelasanmu untuk Mapu.", "info");
+        if (!fromVoice) {
+          pushToast("Ketik penjelasanmu untuk Mapu.", "info");
+        }
         return;
       }
 
+      if (!topicRef.current.trim()) {
+        setTopic(cleanTopic);
+      }
+
       setSending(true);
-      setLiveTranscript("");
+      setLiveUserCaption("");
       if (fromVoice) setVoiceState("thinking");
 
       const prevMessages = messagesRef.current;
@@ -267,11 +453,15 @@ export function FeynmanTutorClient({
             topic: cleanTopic,
             explanation: cleanText,
             voiceMode: fromVoice || voiceModeRef.current,
-            history: prevMessages.map((m) => ({ role: m.role, content: m.content })),
+            history: prevMessages.map((m) => ({
+              role: m.role,
+              content: m.content,
+            })),
           }),
         });
         const json = ((await res.json().catch(() => null)) ?? { ok: false }) as {
           ok: boolean;
+          inferredTopic?: string;
           reply?: string;
           stars?: number;
           summaryFeedback?: string;
@@ -298,11 +488,22 @@ export function FeynmanTutorClient({
         const fullMessages = [...nextHistory, assistantMsg];
         setMessages(fullMessages);
 
-        // Speak reply automatically in Voice Mode (unless muted)
-        if ((fromVoice || voiceModeRef.current) && !voiceMutedRef.current) {
+        // In Hands-Free Fallback Voice Call: speak immediately, then auto-listen for next turn!
+        if ((fromVoice || callActiveRef.current) && !micMutedRef.current) {
           const lang = langForSubtest(subtestRef.current);
-          transportRef.current?.speak(json.reply, lang, () => {
-            if (voiceModeRef.current && !voiceMutedRef.current) {
+          setLiveMapuCaption(json.reply);
+          browserTransportRef.current?.speak(json.reply, lang, () => {
+            setLiveMapuCaption("");
+            if (
+              callActiveRef.current &&
+              voiceEngineRef.current === "handsfree-web" &&
+              !micMutedRef.current
+            ) {
+              browserTransportRef.current?.startListening(
+                langForSubtest(subtestRef.current),
+                true
+              );
+            } else {
               setVoiceState("idle");
             }
           });
@@ -310,72 +511,18 @@ export function FeynmanTutorClient({
           setVoiceState("idle");
         }
 
-        const isBrandNewSession = !activeSessionId;
-        let sessionSaved = false;
-        const supabase = createSupabaseBrowserClient();
-
-        if (dbReady) {
-          if (activeSessionId && !activeSessionId.startsWith("local-")) {
-            const { data: updated, error } = await supabase
-              .from("feynman_sessions")
-              .update({
-                subtest: subtestRef.current,
-                topic: cleanTopic,
-                messages: fullMessages,
-                stars,
-                summary_feedback: json.summaryFeedback ?? "",
-              })
-              .eq("id", activeSessionId)
-              .eq("user_id", userId)
-              .select(
-                "id, user_id, subtest, topic, messages, stars, summary_feedback, created_at, updated_at"
-              )
-              .single<FeynmanSessionRow>();
-            if (!error && updated) {
-              setSessions((prev) =>
-                prev.map((s) => (s.id === updated.id ? updated : s))
-              );
-            }
-          } else {
-            const { data: inserted, error } = await supabase
-              .from("feynman_sessions")
-              .insert({
-                user_id: userId,
-                subtest: subtestRef.current,
-                topic: cleanTopic,
-                messages: fullMessages,
-                stars,
-                summary_feedback: json.summaryFeedback ?? "",
-              })
-              .select(
-                "id, user_id, subtest, topic, messages, stars, summary_feedback, created_at, updated_at"
-              )
-              .single<FeynmanSessionRow>();
-            if (!error && inserted) {
-              setActiveSessionId(inserted.id);
-              setSessions((prev) => [inserted, ...prev]);
-              sessionSaved = true;
-            } else if (error) {
-              setDbReady(false);
-            }
-          }
-        }
-
-        if (isBrandNewSession && sessionSaved) {
-          const reward = await awardUserRewards(supabase, userId, 20, 10);
-          if (reward.data) {
-            const scoreLabel = json.evaluation
-              ? `${json.evaluation.overallScore}/100 (${json.evaluation.masteryLevel})`
-              : `${stars}/5`;
-            pushToast(
-              `Evaluasi Mapu: ${scoreLabel} • +20 XP & +10 Koin`,
-              "success"
-            );
-            router.refresh();
-          }
-        }
+        await persistSessionMessages(
+          fullMessages,
+          json.inferredTopic || cleanTopic,
+          stars,
+          json.summaryFeedback ?? "",
+          json.evaluation
+        );
       } catch {
-        pushToast("Gagal terhubung ke Mapu. Periksa koneksi lalu coba lagi.", "error");
+        pushToast(
+          "Gagal terhubung ke Mapu. Periksa koneksi lalu coba lagi.",
+          "error"
+        );
         setMessages(prevMessages);
         if (!fromVoice) setInputText(cleanText);
         setVoiceState("idle");
@@ -383,24 +530,25 @@ export function FeynmanTutorClient({
         setSending(false);
       }
     },
-    [activeSessionId, dbReady, isGuest, langForSubtest, pushToast, router, userId]
+    [isGuest, langForSubtest, persistSessionMessages, pushToast]
   );
 
   useEffect(() => {
     setVoiceSupport(getVoiceSupport());
-    const transport = new BrowserMapuVoiceTransport();
-    transportRef.current = transport;
+    const bt = new BrowserMapuVoiceTransport();
+    browserTransportRef.current = bt;
     return () => {
-      transport.dispose();
+      bt.dispose();
+      geminiLiveRef.current?.dispose();
     };
   }, []);
 
   useEffect(() => {
-    transportRef.current?.updateCallbacks({
-      onInterimTranscript: (text) => setLiveTranscript(text),
+    browserTransportRef.current?.updateCallbacks({
+      onInterimTranscript: (text) => setLiveUserCaption(text),
       onFinalTranscript: (committed) => {
-        setLiveTranscript("");
-        if (voiceModeRef.current) {
+        setLiveUserCaption("");
+        if (voiceModeRef.current || callActiveRef.current) {
           void submitExplanation(committed, true);
         } else {
           setInputText((prev) => (prev ? `${prev} ${committed}` : committed));
@@ -417,19 +565,165 @@ export function FeynmanTutorClient({
           isSpeaking ? "speaking" : prev === "speaking" ? "idle" : prev
         );
       },
+      onAudioLevel: (lvl) => setAudioLevel(lvl),
       onError: (msg) => pushToast(msg, "error"),
     });
   }, [pushToast, submitExplanation]);
+
+  const stopLiveVoiceCall = useCallback(() => {
+    setCallActive(false);
+    callActiveRef.current = false;
+    setVoiceEngine(null);
+    voiceEngineRef.current = null;
+    setMicMuted(false);
+    setAudioLevel(0);
+    setLiveUserCaption("");
+    setLiveMapuCaption("");
+    setVoiceState("idle");
+    geminiLiveRef.current?.dispose();
+    geminiLiveRef.current = null;
+    browserTransportRef.current?.dispose();
+  }, []);
+
+  const startHandsFreeWebFallback = useCallback(() => {
+    setVoiceEngine("handsfree-web");
+    voiceEngineRef.current = "handsfree-web";
+    setCallActive(true);
+    callActiveRef.current = true;
+    const lang = langForSubtest(subtestRef.current);
+    const intro = topicRef.current.trim()
+      ? `Halo! Yuk langsung jelaskan konsep ${topicRef.current.trim()} pakai bahasamu sendiri, aku mendengarkan.`
+      : `Halo! Aku Mapu. Sebutkan saja konsep UTBK yang mau kamu bahas, aku langsung mendengarkan.`;
+    setLiveMapuCaption(intro);
+    const spoke = browserTransportRef.current?.speak(intro, lang, () => {
+      setLiveMapuCaption("");
+      if (callActiveRef.current && !micMutedRef.current) {
+        browserTransportRef.current?.startListening(lang, true);
+      }
+    });
+    if (!spoke) {
+      setLiveMapuCaption("");
+      browserTransportRef.current?.startListening(lang, true);
+    }
+  }, [langForSubtest]);
+
+  const startLiveVoiceCall = useCallback(async () => {
+    if (isGuest) {
+      pushToast(GUEST_READONLY_MESSAGE, "info");
+      return;
+    }
+
+    stopLiveVoiceCall();
+    setCallActive(true);
+    callActiveRef.current = true;
+    setVoiceState("connecting");
+
+    // 1. Try native Gemini Live WebSocket bidirectional audio first (<0.5s instant voice!)
+    if (voiceSupport.webAudio) {
+      try {
+        const res = await fetch("/api/feynman/live-token", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            subtest: subtestRef.current,
+            topic: topicRef.current.trim(),
+          }),
+        });
+        const json = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          token?: string;
+          models?: string[];
+          systemInstruction?: string;
+        } | null;
+
+        if (res.ok && json?.ok && json.token && json.systemInstruction) {
+          const models =
+            Array.isArray(json.models) && json.models.length > 0
+              ? json.models
+              : ["models/gemini-live-1", "models/gemini-4-live"];
+
+          for (const modelName of models) {
+            const live = new GeminiLiveCallTransport({
+              onStateChange: (st) => setVoiceState(st),
+              onAudioLevel: (lvl) => setAudioLevel(lvl),
+              onEngineReady: () => {
+                setVoiceEngine("gemini-live");
+                voiceEngineRef.current = "gemini-live";
+              },
+              onUserTranscript: (txt, isFinal) => {
+                setLiveUserCaption(isFinal ? "" : txt);
+              },
+              onAssistantTranscript: (txt, isFinal) => {
+                setLiveMapuCaption(isFinal ? "" : txt);
+              },
+              onTurnCompleted: (userTxt, mapuTxt) => {
+                setLiveUserCaption("");
+                setLiveMapuCaption("");
+                if (!userTxt && !mapuTxt) return;
+                const nowIso = new Date().toISOString();
+                const appended: FeynmanMessage[] = [];
+                if (userTxt) {
+                  appended.push({
+                    role: "user",
+                    content: userTxt,
+                    createdAt: nowIso,
+                  });
+                }
+                if (mapuTxt) {
+                  appended.push({
+                    role: "assistant",
+                    content: mapuTxt,
+                    createdAt: nowIso,
+                  });
+                }
+                if (appended.length > 0) {
+                  const full = [...messagesRef.current, ...appended];
+                  setMessages(full);
+                  if (userTxt) {
+                    void runBackgroundRubricForLiveTurn(userTxt, full);
+                  }
+                }
+              },
+              onError: (msg) => pushToast(msg, "info"),
+            });
+
+            geminiLiveRef.current = live;
+            const connected = await live.connect({
+              token: json.token,
+              model: modelName,
+              systemInstruction: json.systemInstruction,
+              topic: topicRef.current.trim(),
+              subtest: subtestRef.current,
+            });
+            if (connected) {
+              return;
+            }
+          }
+        }
+      } catch {
+        // Fall through cleanly to hands-free Web Speech loop
+      }
+    }
+
+    // 2. Seamless automatic fallback: Continuous Hands-Free Web Speech Loop
+    startHandsFreeWebFallback();
+  }, [
+    isGuest,
+    pushToast,
+    runBackgroundRubricForLiveTurn,
+    startHandsFreeWebFallback,
+    stopLiveVoiceCall,
+    voiceSupport.webAudio,
+  ]);
 
   function startNewSession() {
     if (isGuest) {
       pushToast(GUEST_READONLY_MESSAGE, "info");
       return;
     }
-    transportRef.current?.dispose();
-    setVoiceState("idle");
-    setLiveTranscript("");
+    stopLiveVoiceCall();
     setActiveSessionId(null);
+    activeSessionIdRef.current = null;
     setTopic("");
     setMessages([]);
     setInputText("");
@@ -437,31 +731,59 @@ export function FeynmanTutorClient({
   }
 
   function loadSession(s: FeynmanSessionRow) {
-    transportRef.current?.dispose();
-    setVoiceState("idle");
-    setLiveTranscript("");
+    stopLiveVoiceCall();
     setActiveSessionId(s.id);
+    activeSessionIdRef.current = s.id;
     setSubtest(s.subtest);
     setTopic(s.topic);
     setMessages(Array.isArray(s.messages) ? s.messages : []);
     setHistoryOpen(false);
   }
 
-  function toggleVoiceListen() {
+  // Text-mode single dictation button
+  function toggleDictationOnly() {
     if (isGuest) {
       pushToast(GUEST_READONLY_MESSAGE, "info");
       return;
     }
-    if (!topic.trim()) {
-      pushToast("Tulis topik yang mau dibahas dulu sebelum mulai bicara.", "info");
-      return;
-    }
     if (voiceState === "listening") {
-      transportRef.current?.stopListening();
+      browserTransportRef.current?.stopListening();
       return;
     }
-    setLiveTranscript("");
-    transportRef.current?.startListening(langForSubtest(subtest));
+    setLiveUserCaption("");
+    browserTransportRef.current?.startListening(langForSubtest(subtest), false);
+  }
+
+  function toggleCallMute() {
+    const next = !micMuted;
+    setMicMuted(next);
+    micMutedRef.current = next;
+    if (voiceEngine === "gemini-live") {
+      geminiLiveRef.current?.setMicMuted(next);
+    } else if (voiceEngine === "handsfree-web") {
+      if (next) {
+        browserTransportRef.current?.stopListening();
+      } else {
+        browserTransportRef.current?.startListening(
+          langForSubtest(subtest),
+          true
+        );
+      }
+    }
+  }
+
+  function interruptMapuNow() {
+    if (voiceEngine === "gemini-live") {
+      geminiLiveRef.current?.interruptSpeaking();
+    } else {
+      browserTransportRef.current?.stopSpeaking();
+      if (callActive && !micMuted) {
+        browserTransportRef.current?.startListening(
+          langForSubtest(subtest),
+          true
+        );
+      }
+    }
   }
 
   function toggleSpeakMessage(text: string, idx: number) {
@@ -470,33 +792,40 @@ export function FeynmanTutorClient({
       return;
     }
     if (speakingIdx === idx) {
-      transportRef.current?.stopSpeaking();
+      browserTransportRef.current?.stopSpeaking();
       setSpeakingIdx(null);
       return;
     }
     setSpeakingIdx(idx);
-    transportRef.current?.speak(text, langForSubtest(subtest));
+    browserTransportRef.current?.speak(text, langForSubtest(subtest));
   }
 
   function switchMode(nextVoice: boolean) {
-    transportRef.current?.dispose();
-    setVoiceState("idle");
-    setLiveTranscript("");
+    if (!nextVoice) {
+      stopLiveVoiceCall();
+    } else {
+      browserTransportRef.current?.dispose();
+    }
     setVoiceMode(nextVoice);
   }
 
   const voiceStatusLabel: Record<MapuVoiceState, string> = {
-    idle: "Siap mendengarkan",
-    listening: "Mendengarkan suaramu...",
-    thinking: "Mapu sedang menilai...",
-    speaking: "Mapu sedang berbicara...",
+    idle: "Siap mulai panggilan suara langsung",
+    connecting: "Menyambungkan suara langsung ke Mapu...",
+    listening: micMuted
+      ? "Mikrofon dibisukan sementara"
+      : "Mendengarkan... Langsung bicara saja (tanpa perlu tekan tombol)",
+    thinking: "Mapu memikirkan tanggapan...",
+    speaking: "Mapu berbicara... (Kamu bisa langsung memotong pembicaraan)",
   };
+
+  const ringScale = 1 + Math.min(0.22, audioLevel * 0.24);
 
   return (
     <div className="min-w-0 space-y-4 rpg-appear">
       <PixelCard
         title="LEARN WITH MAPU"
-        subtitle="Jelaskan konsep UTBK dengan bahasamu sendiri. Mapu menilai ketepatan konsep secara jujur lewat teks atau suara realtime."
+        subtitle="Jelaskan konsep UTBK dengan bahasamu sendiri. Ngobrol suara langsung dua arah ala asisten suara atau tulis lewat teks."
         badge={
           <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
             <div
@@ -526,7 +855,7 @@ export function FeynmanTutorClient({
                 }`}
               >
                 <Radio className="h-3.5 w-3.5 shrink-0" />
-                <span>Suara Realtime</span>
+                <span>Suara Langsung</span>
               </button>
             </div>
 
@@ -580,7 +909,7 @@ export function FeynmanTutorClient({
                   htmlFor="mapu-topic"
                   className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]"
                 >
-                  Topik / Konsep yang Dijelaskan
+                  Topik Konsep (Opsional di Mode Suara — Bisa Sebut Langsung)
                 </label>
                 <input
                   id="mapu-topic"
@@ -599,26 +928,31 @@ export function FeynmanTutorClient({
               </div>
             </div>
 
-            {/* Realtime Voice Console (only shown when Suara Realtime mode is active) */}
+            {/* ChatGPT-Style Hands-Free Live Voice Assistant Studio */}
             {voiceMode && (
-              <div className="rpg-subcard border border-[#3A7D44]/60 bg-[#FAF3E6] p-3.5 sm:p-4 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5">
-                    <div
-                      className={`h-2.5 w-2.5 shrink-0 ${
-                        voiceState === "listening"
-                          ? "bg-[#c84b31] animate-pulse"
-                          : voiceState === "thinking"
-                            ? "bg-[#D97724] animate-pulse"
-                            : voiceState === "speaking"
-                              ? "bg-[#3A7D44] animate-pulse"
-                              : "bg-[#8c583a]/50"
+              <div className="border-2 border-[#3B2314] bg-[#2D1B10] p-4 sm:p-5 text-[#FFFDF9] shadow-[0_4px_0_0_#1A0F09] space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#8c583a]/40 pb-2.5">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`inline-block h-2.5 w-2.5 shrink-0 border border-[#FFFDF9]/50 ${
+                        callActive
+                          ? voiceState === "speaking"
+                            ? "bg-[#E9A825] animate-pulse"
+                            : voiceState === "listening"
+                              ? "bg-[#4ade80] animate-pulse"
+                              : "bg-[#D97724] animate-pulse"
+                          : "bg-[#8c583a]"
                       }`}
                     />
-                    <span className="text-xs font-bold text-[var(--ink-primary)]">
-                      {voiceStatusLabel[voiceState]}
+                    <span className="font-pixel text-[9px] text-[#E9A825]">
+                      {callActive
+                        ? voiceEngine === "gemini-live"
+                          ? "MAPU LIVE VOICE • REALTIME AUDIO"
+                          : "MAPU HANDS-FREE VOICE"
+                        : "ASISTEN SUARA MAPU"}
                     </span>
                   </div>
+
                   {latestEval && (
                     <PixelBadge tone={MASTERY_TONE[latestEval.masteryLevel]}>
                       {latestEval.overallScore}/100 • {latestEval.masteryLevel.toUpperCase()}
@@ -626,75 +960,123 @@ export function FeynmanTutorClient({
                   )}
                 </div>
 
-                {/* Live Transcript Preview */}
-                <div className="min-h-[52px] border border-[#5C4033]/25 bg-[#FFFDF9] rpg-surface px-3 py-2.5 text-xs sm:text-sm text-[var(--ink-primary)]">
-                  {liveTranscript ? (
-                    <p className="leading-relaxed">{liveTranscript}</p>
-                  ) : (
-                    <p className="text-[var(--ink-muted)]">
-                      {voiceSupport.stt
-                        ? "Tekan tombol Mulai Bicara lalu jelaskan topikmu. Saat kamu berhenti bicara, Mapu langsung menilai dan menjawab lewat suara."
-                        : "Browser ini belum mendukung mikrofon Web Speech API. Gunakan Chrome/Edge atau beralih ke mode Teks."}
-                    </p>
-                  )}
+                {/* Center Audio-Reactive Mapu Orb + Live Captions */}
+                <div className="flex flex-col items-center justify-center py-2 text-center space-y-3">
+                  <div className="relative flex h-28 w-28 items-center justify-center">
+                    <div
+                      aria-hidden="true"
+                      style={{
+                        transform: `scale(${callActive ? ringScale : 1})`,
+                        transition: "transform 90ms ease-out",
+                      }}
+                      className={`absolute inset-0 border-2 ${
+                        !callActive
+                          ? "border-[#8c583a]/50 bg-[#3B2314]"
+                          : voiceState === "speaking"
+                            ? "border-[#E9A825] bg-[#D97724]/25"
+                            : voiceState === "listening" && !micMuted
+                              ? "border-[#4ade80] bg-[#3A7D44]/30"
+                              : "border-[#D97724] bg-[#3B2314]"
+                      }`}
+                    />
+                    <div className="relative z-10 border-2 border-[#3B2314] bg-[#FAF3E6] p-2">
+                      <PixelCapybaraSprite
+                        className="h-16 w-16"
+                        mood={voiceState === "speaking" ? "excited" : "focused"}
+                        accessory="fedora"
+                        outfit="jubah_prof"
+                        face="glasses"
+                      />
+                    </div>
+                  </div>
+
+                  <p className="text-xs sm:text-sm font-bold text-[#FAF3E6]">
+                    {voiceStatusLabel[voiceState]}
+                  </p>
+
+                  {/* Live Streaming Transcript Box */}
+                  <div className="w-full border border-[#8c583a]/60 bg-[#1e120a] px-3.5 py-2.5 text-left text-xs leading-relaxed min-h-[54px]">
+                    {liveMapuCaption ? (
+                      <p className="text-[#ffd166]">
+                        <strong className="font-pixel text-[8px] mr-1.5 text-[#E9A825]">
+                          MAPU:
+                        </strong>
+                        {liveMapuCaption}
+                      </p>
+                    ) : liveUserCaption ? (
+                      <p className="text-[#FAF3E6]">
+                        <strong className="font-pixel text-[8px] mr-1.5 text-[#4ade80]">
+                          KAMU:
+                        </strong>
+                        {liveUserCaption}
+                      </p>
+                    ) : (
+                      <p className="text-[#e8d6bc]/80">
+                        {callActive
+                          ? "Bicara santai saja seperti telepon — Mapu otomatis mendeteksi saat kamu selesai bicara dan langsung menjawab tanpa perlu klik tombol."
+                          : "Tekan Mulai Panggilan Suara untuk ngobrol dua arah secara langsung tanpa jeda tombol. Rubrik skor tetap dinilai otomatis di latar belakang!"}
+                      </p>
+                    )}
+                  </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <PixelButton
-                    type="button"
-                    variant={voiceState === "listening" ? "danger" : "moss"}
-                    size="md"
-                    disabled={!voiceSupport.stt || sending}
-                    onClick={toggleVoiceListen}
-                    className="flex-1 sm:flex-none"
-                  >
-                    {voiceState === "listening" ? (
-                      <>
-                        <MicOff className="h-4 w-4 shrink-0" />
-                        <span>Selesai Bicara</span>
-                      </>
-                    ) : (
-                      <>
-                        <Mic className="h-4 w-4 shrink-0" />
-                        <span>Mulai Bicara</span>
-                      </>
-                    )}
-                  </PixelButton>
-
-                  {voiceState === "speaking" && (
+                {/* Call Controls */}
+                <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                  {!callActive ? (
                     <PixelButton
                       type="button"
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => transportRef.current?.stopSpeaking()}
+                      variant="moss"
+                      size="lg"
+                      disabled={!voiceSupport.stt}
+                      onClick={() => void startLiveVoiceCall()}
                     >
-                      <Square className="h-3.5 w-3.5 shrink-0" />
-                      <span>Hentikan Suara</span>
+                      <PhoneCall className="h-4 w-4 shrink-0" />
+                      <span>Mulai Panggilan Suara</span>
                     </PixelButton>
-                  )}
+                  ) : (
+                    <>
+                      <PixelButton
+                        type="button"
+                        variant={micMuted ? "primary" : "secondary"}
+                        size="md"
+                        onClick={toggleCallMute}
+                      >
+                        {micMuted ? (
+                          <>
+                            <MicOff className="h-4 w-4 shrink-0" />
+                            <span>Nyalakan Mic</span>
+                          </>
+                        ) : (
+                          <>
+                            <Mic className="h-4 w-4 shrink-0" />
+                            <span>Bisukan Mic</span>
+                          </>
+                        )}
+                      </PixelButton>
 
-                  <PixelButton
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => {
-                      const next = !voiceMuted;
-                      setVoiceMuted(next);
-                      if (next) transportRef.current?.stopSpeaking();
-                    }}
-                  >
-                    {voiceMuted ? (
-                      <>
-                        <VolumeX className="h-3.5 w-3.5 shrink-0" />
-                        <span>Suara Bisu</span>
-                      </>
-                    ) : (
-                      <>
-                        <Volume2 className="h-3.5 w-3.5 shrink-0" />
-                        <span>Suara Aktif</span>
-                      </>
-                    )}
-                  </PixelButton>
+                      {voiceState === "speaking" && (
+                        <PixelButton
+                          type="button"
+                          variant="secondary"
+                          size="md"
+                          onClick={interruptMapuNow}
+                        >
+                          <Square className="h-3.5 w-3.5 shrink-0" />
+                          <span>Potong Bicara</span>
+                        </PixelButton>
+                      )}
+
+                      <PixelButton
+                        type="button"
+                        variant="danger"
+                        size="md"
+                        onClick={stopLiveVoiceCall}
+                      >
+                        <PhoneOff className="h-4 w-4 shrink-0" />
+                        <span>Akhiri Panggilan</span>
+                      </PixelButton>
+                    </>
+                  )}
                 </div>
               </div>
             )}
@@ -716,9 +1098,9 @@ export function FeynmanTutorClient({
                       Halo! Aku Mapu.
                     </p>
                     <p className="text-xs sm:text-sm text-[var(--ink-muted)] leading-relaxed">
-                      Coba jelaskan satu konsep UTBK seolah kamu sedang mengajari teman.
-                      Aku akan mengecek ketepatan konsepnya, menunjukkan celah atau miskonsepsi,
-                      lalu memberimu 1 pertanyaan lanjutan yang tepat sasaran.
+                      Coba jelaskan satu konsep UTBK seolah kamu sedang mengajari teman,
+                      atau tekan tab <strong>Suara Langsung</strong> untuk ngobrol dua arah
+                      secara instan seperti asisten suara!
                     </p>
                   </div>
                 </div>
@@ -788,7 +1170,7 @@ export function FeynmanTutorClient({
                     type="button"
                     variant={voiceState === "listening" ? "danger" : "secondary"}
                     size="sm"
-                    onClick={toggleVoiceListen}
+                    onClick={toggleDictationOnly}
                     disabled={!voiceSupport.stt || sending}
                   >
                     {voiceState === "listening" ? (

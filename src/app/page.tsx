@@ -16,7 +16,7 @@ export const dynamic = "force-dynamic";
 export default async function BurrowHomePage({
   searchParams,
 }: {
-  searchParams?: Promise<{ guide?: string }>;
+  searchParams?: Promise<{ guide?: string; friends?: string }>;
 }) {
   const params = (await searchParams) ?? {};
   const data = await requireAuthenticatedBurrow();
@@ -111,6 +111,7 @@ export default async function BurrowHomePage({
         todayHabitsDone={todayHabitsDone}
         todayStudyMinutes={todayStudyMinutes}
         showGuideInitially={params.guide === "1"}
+        openFriendsInitially={params.friends === "1"}
       />
     </AppShell>
   );

@@ -68,3 +68,60 @@ export function geminiErrorMessage(r: { status: number; raw: string }): string {
   }
   return `Kendala AI (${r.status}): ${r.raw.slice(0, 160)}`;
 }
+
+export type EphemeralTokenResult =
+  | { ok: true; token: string; expireTime: string }
+  | { ok: false; status: number; raw: string };
+
+/**
+ * Mints a short-lived single-session Ephemeral Token (v1beta/auth_tokens)
+ * so the browser can open a low-latency Gemini Live WebSocket directly
+ * without ever exposing GEMINI_API_KEY to the client.
+ */
+export async function createGeminiLiveEphemeralToken(
+  apiKey: string
+): Promise<EphemeralTokenResult> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10_000);
+  const now = Date.now();
+  const expireTime = new Date(now + 20 * 60 * 1000).toISOString();
+  const newSessionExpireTime = new Date(now + 2 * 60 * 1000).toISOString();
+
+  try {
+    const res = await fetch(
+      "https://generativelanguage.googleapis.com/v1beta/auth_tokens",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey,
+        },
+        body: JSON.stringify({
+          uses: 3,
+          expireTime,
+          newSessionExpireTime,
+        }),
+        signal: controller.signal,
+      }
+    );
+
+    if (!res.ok) {
+      return { ok: false, status: res.status, raw: await res.text() };
+    }
+
+    const json = (await res.json()) as { name?: string };
+    const token = (json?.name ?? "").trim();
+    if (!token) {
+      return { ok: false, status: 500, raw: "Empty auth token name" };
+    }
+    return { ok: true, token, expireTime };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 0,
+      raw: err instanceof Error ? err.message : "Ephemeral token request failed",
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}

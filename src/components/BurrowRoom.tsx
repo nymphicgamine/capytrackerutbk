@@ -60,6 +60,7 @@ interface BurrowRoomProps {
   todayHabitsDone?: number;
   todayStudyMinutes?: number;
   showGuideInitially?: boolean;
+  openFriendsInitially?: boolean;
 }
 
 const CABIN_HOTSPOTS: CabinHotspot[] = [
@@ -147,6 +148,7 @@ export function BurrowRoom({
   todayHabitsDone = 0,
   todayStudyMinutes = 0,
   showGuideInitially = false,
+  openFriendsInitially = false,
 }: BurrowRoomProps) {
   const { profile, progression, capybara, friendsSchemaReady, unreadSharedCount } = data;
   const [guideOpen, setGuideOpen] = useState(showGuideInitially);
@@ -156,13 +158,14 @@ export function BurrowRoom({
       setGuideOpen(true);
       return;
     }
+    if (data.isGuest) return;
     try {
       const seen = window.localStorage.getItem(`capytracker_guide_seen_v1:${profile.id || "guest"}`);
       if (seen !== "1") setGuideOpen(true);
     } catch {
       // Ignore storage errors
     }
-  }, [showGuideInitially, profile.id]);
+  }, [showGuideInitially, profile.id, data.isGuest]);
   const { loadout: capyLoadout } = useCapybaraLoadout(profile.id, {
     fur: capybara.equipped_fur ?? undefined,
     head: capybara.equipped_accessory ?? "yuzu",
@@ -788,6 +791,7 @@ export function BurrowRoom({
               isInvisible={isInvisible}
               onToggleInvisible={setIsInvisible}
               onFriendAdded={handleFriendAdded}
+              defaultOpen={openFriendsInitially}
             />
           </div>
         </div>

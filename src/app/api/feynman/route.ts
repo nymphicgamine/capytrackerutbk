@@ -91,10 +91,15 @@ export async function POST(request: NextRequest) {
   const mode = body.mode === "micro-steps" ? "micro-steps" : "feynman";
   const subtestCode = String(body.subtest ?? "PU").trim().toUpperCase();
   const subtestLabel = SUBTEST_LABELS[subtestCode] ?? SUBTEST_LABELS.PU;
-  const topic = String(body.topic ?? "").trim().slice(0, 140);
+  const rawTopic = String(body.topic ?? "").trim().slice(0, 140);
   const topicGroup = String(body.topicGroup ?? "").trim().slice(0, 120);
   const explanation = String(body.explanation ?? "").trim().slice(0, 4000);
   const voiceMode = Boolean(body.voiceMode);
+  const topic =
+    rawTopic ||
+    (voiceMode && explanation
+      ? explanation.split(/[.?!,\n]/)[0]?.trim().slice(0, 72) || `Konsep ${subtestCode}`
+      : "");
 
   const history: IncomingMessage[] = (Array.isArray(body.history) ? body.history : [])
     .slice(-6)
@@ -190,7 +195,7 @@ export async function POST(request: NextRequest) {
     "- misconceptions: array 0-3 kesalahan fakta/logika spesifik yang ditemukan (kosongkan [] jika tidak ada error faktual).",
     "- nextFollowUpQuestion: TEPAT 1 pertanyaan Socratic terarah untuk menutup celah atau menguji pemahaman lebih dalam.",
     voiceMode
-      ? "- Karena siswa memakai MODE SUARA REALTIME, buat field `reply` ringkas (2-4 kalimat natural, enak didengar saat dibacakan TTS, tanpa markdown/bullet) yang merangkum hasil dan langsung mengakhiri dengan nextFollowUpQuestion."
+      ? "- Karena siswa memakai ASISTEN SUARA REALTIME (seperti telepon langsung), buat field `reply` SANGAT RINGKAS (maksimal 2 kalimat pendek natural, langsung ke inti koreksi + 1 pertanyaan balik, tanpa markdown/bullet) agar bisa diucapkan instan."
       : "- Field `reply` harus ringkas, hangat, jujur menunjukkan kekuatan + koreksi utama, lalu akhiri dengan nextFollowUpQuestion.",
     "- Gunakan Bahasa Indonesia yang jernih (untuk LBE boleh selipkan istilah/kalimat Inggris secukupnya). Jangan gunakan emoji Unicode.",
     "",
@@ -216,7 +221,7 @@ export async function POST(request: NextRequest) {
     contents: [{ role: "user", parts: [{ text: userPrompt }] }],
     generationConfig: {
       temperature: 0.35,
-      maxOutputTokens: 900,
+      maxOutputTokens: voiceMode ? 480 : 900,
       responseMimeType: "application/json",
     },
   });
@@ -244,6 +249,7 @@ export async function POST(request: NextRequest) {
   return NextResponse.json({
     ok: true,
     model: r.model,
+    inferredTopic: topic,
     reply,
     stars,
     summaryFeedback,

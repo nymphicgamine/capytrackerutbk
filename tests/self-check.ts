@@ -951,4 +951,29 @@ assert.ok(buildGuestCabinMessages().length >= 2);
 assert.ok(buildGuestQuestionSources().sources.length >= 1);
 assert.ok(buildGuestFeynmanSessions()[0]?.messages.some((m) => Boolean(m.evaluation)));
 
+// 22. Verify Gemini Live Realtime Voice Assistant (WebSocket BidiGenerateContentConstrained + Ephemeral Token + Barge-in)
+const liveTokenRoute = path.join(
+  ROOT,
+  "src",
+  "app",
+  "api",
+  "feynman",
+  "live-token",
+  "route.ts"
+);
+assert.equal(fs.existsSync(liveTokenRoute), true, "Missing /api/feynman/live-token/route.ts");
+const liveTokenSrc = fs.readFileSync(liveTokenRoute, "utf8");
+assert.match(liveTokenSrc, /from "@\/lib\/gemini"/);
+assert.match(liveTokenSrc, /export const maxDuration = 60;/);
+assert.equal(/generativelanguage\.googleapis\.com/.test(liveTokenSrc), false);
+
+const mapuVoiceSrc = fs.readFileSync(
+  path.join(ROOT, "src", "lib", "mapu-voice.ts"),
+  "utf8"
+);
+assert.match(mapuVoiceSrc, /export class GeminiLiveCallTransport/);
+assert.match(mapuVoiceSrc, /BidiGenerateContentConstrained/);
+assert.match(mapuVoiceSrc, /audio\/pcm;rate=16000/);
+assert.match(mapuVoiceSrc, /sc\.interrupted/);
+
 console.log("PASS: All Phase 3/5 Launch & UTBK-SNBT 2027 self-checks succeeded.");

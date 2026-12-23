@@ -13,6 +13,13 @@ import type { BurrowData } from "@/lib/types";
 export const requireAuthenticatedBurrow = cache(async (): Promise<BurrowData> => {
   const cookieStore = await cookies();
   const hasGuestCookie = cookieStore.get(GUEST_COOKIE_NAME)?.value === "1";
+  const hasSbAuthCookie = cookieStore
+    .getAll()
+    .some((c) => c.name.startsWith("sb-") && c.name.includes("auth-token"));
+
+  if (hasGuestCookie && !hasSbAuthCookie) {
+    return buildGuestBurrowData();
+  }
 
   if (!isSupabaseConfigured()) {
     if (hasGuestCookie) {

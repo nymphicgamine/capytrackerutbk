@@ -13,3 +13,5 @@ next-env.d.ts
 *.key
 .next/
 node_modules/
+awesome-selfhosted/
+capytrackerutbk/

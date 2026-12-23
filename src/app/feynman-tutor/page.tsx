@@ -7,7 +7,12 @@ import type { FeynmanSessionRow } from "@/lib/phase3-data";
 
 export const dynamic = "force-dynamic";
 
-export default async function FeynmanTutorPage() {
+export default async function FeynmanTutorPage({
+  searchParams,
+}: {
+  searchParams?: Promise<{ voice?: string }>;
+}) {
+  const params = (await searchParams) ?? {};
   const data = await requireAuthenticatedBurrow();
 
   if (data.isGuest) {
@@ -17,6 +22,7 @@ export default async function FeynmanTutorPage() {
           data={data}
           initialSessions={buildGuestFeynmanSessions()}
           schemaReady={true}
+          initialVoiceMode={params.voice === "1"}
         />
       </AppShell>
     );
@@ -42,6 +48,7 @@ export default async function FeynmanTutorPage() {
         data={data}
         initialSessions={initialSessions}
         schemaReady={schemaReady}
+        initialVoiceMode={params.voice === "1"}
       />
     </AppShell>
   );

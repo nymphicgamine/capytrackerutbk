@@ -23,6 +23,7 @@ export function FriendsPopover({
   isInvisible,
   onToggleInvisible,
   onFriendAdded,
+  defaultOpen = false,
 }: {
   userId: string;
   friendCode: string | null;
@@ -32,9 +33,10 @@ export function FriendsPopover({
   isInvisible: boolean;
   onToggleInvisible: (next: boolean) => void;
   onFriendAdded: (friend: AcceptedFriend) => void;
+  defaultOpen?: boolean;
 }) {
   const { pushToast } = useToast();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   const [inputCode, setInputCode] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [togglingInvisible, setTogglingInvisible] = useState(false);
